@@ -177,6 +177,23 @@ try:
           "lenta; la que no se vio, igual respecto al sonido; sin sonido, solo entre cámaras "
           "OK".format(av))
 
+    # 3c) (pack 61) las pistas de los móviles: lo suyo respecto al principal. Un móvil que oyó la
+    # claqueta 40 ms ANTES que el micro principal (con +10 de lo suyo ya puesto) ha de quedar con
+    # +50; uno que no la oyó, sin tocar; y sin sonido principal, respecto al vídeo
+    rx = dict(res, xaudio={"📱 A": (res["audio"][0] - 0.040, 4.0, 0.001), "📱 B": None})
+    new4, av4, _l4, x4 = camui.sync_corrections(rx, delays, 0, {"📱 A": 10, "📱 B": -30})
+    assert (new4, av4) == (new, av) and abs(x4["📱 A"] - 50) <= 1 and "📱 B" not in x4, x4
+    T = max(r[0] for l, r in res["cams"].items() if r and l in LABELS[:8])
+    rx2 = {"audio": None, "cams": res["cams"], "xaudio": {"📱 A": (T - 0.120, 4.0, 0.001)}}
+    new5, av5, _l5, x5 = camui.sync_corrections(rx2, dict((l, 0) for l in LABELS[:8]), 40,
+                                                {"📱 A": 0})
+    # tras ajustar: la claqueta en el vídeo a T + (ajuste nuevo - el de antes); en la del móvil, a
+    # T - 120 + (av5 + x5 - (40 + 0)) ms: lo mismo
+    assert abs((-120 + av5 + x5["📱 A"] - 40) - (av5 - 40)) <= 1, (av5, x5)
+    print("3c) las pistas de los móviles: lo suyo respecto al principal (+{0} ms: oyó 40 ms antes, "
+          "llevaba +10); la que no oyó, igual; sin sonido principal, respecto al vídeo ({1:+d}) "
+          "OK".format(x4["📱 A"], x5["📱 A"]))
+
     # 3b) sin micro: las cámaras entre sí
     rec2 = os.path.join(TMP, "sin_sonido.mkv")
     make(rec2, secs, audio=False)

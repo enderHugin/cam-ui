@@ -73,8 +73,10 @@ Descarga `cam-ui-instalar.cmd` desde la página del proyecto y ábrelo: no neces
 - Botón de pánico (F12) que cierra todos los ffmpeg.
 - Cámara virtual (OBS Studio + `pyvirtualcam`) para usar el mosaico en videollamadas; solo vídeo.
 - Cámara de red: un móvil por wifi (http/rtsp, p. ej. «IP Webcam» en Android) como una cámara más;
-  también vale la «salida en red» de otro PC con cam-ui, para encadenar varios equipos (de
-  momento solo el vídeo). Doble clic sobre ella en la lista para editar su nombre o dirección sin
+  también vale la «salida en red» de otro PC con cam-ui, para encadenar varios equipos. Los otros
+  cam-ui de la misma red con «En la red» encendida aparecen solos en la lista («🖥 nombre del
+  PC», sin marcar: se marcan para usarlos), y su sonido se graba en una pista aparte, como el de
+  los móviles (ver más abajo). Doble clic sobre ella en la lista para editar su nombre o dirección sin
   perder el encuadre ni el color. Si se desconecta (o cualquier otra cámara tarda demasiado en
   responder), no se cae todo el mosaico: queda un aviso «Sin señal: nombre» en su sitio, el resto
   sigue grabando, y se reconecta sola cuando vuelve (con el motor de siempre, se vuelve a probar
@@ -103,8 +105,12 @@ Descarga `cam-ui-instalar.cmd` desde la página del proyecto y ábrelo: no neces
   pestaña, con su propio QR, abriendo esa página en Safari: Chrome y los demás navegadores de
   iPhone/iPad solo lo descargan como un archivo) — sin eso, Safari no deja usar la cámara ahí en
   absoluto; en Android no hace falta. En vez del QR también vale una contraseña, si se pone una
-  en Salida → Cámara del móvil: botón «🔑 Usar contraseña» en esa misma página del móvil. De
-  momento solo vídeo, sin el sonido del móvil. Si ya tienes abierta la
+  en Salida → Cámara del móvil: botón «🔑 Usar contraseña» en esa misma página del móvil. La
+  página pide también el micro: el sonido de cada móvil se graba en su propia pista (como un
+  segundo idioma: no se mezcla con el sonido de las entradas de «Audio», que sigue siendo la pista
+  que suena de primeras; en el reproductor o el editor se elige cuál), a la par que el vídeo, y
+  «Sincronizar» lo ajusta con la claqueta igual que el principal. Sin permiso de micro, solo la
+  imagen. Casilla en «Audio» para no grabarlo. Si ya tienes abierta la
   página de «En la red» (puerto
   distinto, sin certificado) en el móvil, ahí también hay un botón «Añadir cámara del móvil» que
   lleva directo a esa misma dirección `/add`, sin tener que teclear ni recordar el otro puerto.

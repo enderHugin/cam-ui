@@ -571,7 +571,9 @@ assert camui.PHONECAM_JPEG_MAX == 6 * 1024 * 1024
 assert b"width: {ideal: 1920}" in camui._PHONECAM_HTML
 assert b"height: {ideal: 1080}" in camui._PHONECAM_HTML
 assert b"frameRate: {ideal: 20}" in camui._PHONECAM_HTML
-assert b"audio: false" in camui._PHONECAM_HTML
+# (pack 61: pide también el micro, sin las «mejoras» de llamada; sin permiso, solo la imagen)
+assert b"echoCancellation: false" in camui._PHONECAM_HTML
+assert b"getUserMedia({video: vid, audio: false})" in camui._PHONECAM_HTML
 print("17) más fluido y con mejor resolución: 1920x1080 a 20fps llega de verdad hasta la página "
       "que carga el móvil, no solo a la constante OK")
 

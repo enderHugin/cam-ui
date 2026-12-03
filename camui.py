@@ -84,8 +84,8 @@ CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
-APP_VERSION = "2026.11.26"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 60                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_VERSION = "2026.12.03"            # ha de coincidir con el archivo VERSION del repositorio
+APP_PACK = 61                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -1298,6 +1298,21 @@ def build_command(plan, outfile=None, warmup=0.0, t0=None, preview=True,
                 fc.append(chain + "[{0}]".format(lab))
         fc.append("[ar0][ar1]join=inputs=2:channel_layout=stereo:map=0.0-FL|1.0-FR[aoutJ]")
 
+    # ---- pistas de sonido aparte (pack 61): el micro de cada móvil, solo en la grabación. Llegan
+    # del concentrador como PCM continuo, la muestra n en t0 + n/48000 -- como el vídeo, cuyo
+    # fotograma j es t0 + j/fps (ver _HubSession) --, y se recortan igual que el sonido principal
+    xa_names = []
+    if hub is not None and outfile and hub.get("aports"):
+        for k, port in enumerate(hub["aports"]):
+            chans = hub.get("achans") or []
+            cmd += ["-thread_queue_size", "1024", "-f", "s16le", "-ar", str(PHONE_AUDIO_RATE),
+                    "-ac", str(chans[k] if k < len(chans) else 1),
+                    "-i", "tcp://127.0.0.1:{0}".format(port)]
+            fc.append("[{0}:a]asetpts=N/SR/TB,atrim=start={1:.3f},asetpts=PTS-STARTPTS[xa{2}]".format(
+                n + len(specs) + k, warmup, k))
+            names = hub.get("anames") or []
+            xa_names.append(names[k] if k < len(names) else "Sonido {0}".format(k + 2))
+
     use_meter = preview and plan.get("meter", True)
     null_meter = plan.get("meter_mode", "null") == "null"
     meter = ("asetnsamples=n=4800:p=0,astats=metadata=1:reset=1,"
@@ -1373,11 +1388,27 @@ def build_command(plan, outfile=None, warmup=0.0, t0=None, preview=True,
         cmd += ["-map", "[mrec]"]
         if has_audio:
             cmd += ["-map", "[arec]"]
+        for k in range(len(xa_names)):
+            cmd += ["-map", "[xa{0}]".format(k)]
         cmd += ["-c:v", "libx264", "-preset", plan.get("preset", "veryfast"),
                 "-crf", str(plan.get("crf", 23)), "-pix_fmt", "yuv420p",
                 "-g", str(max(1, fps * 2))]
-        if has_audio:
+        if has_audio or xa_names:
             cmd += ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]
+        if xa_names:
+            # cada una con el nombre del móvil (lo que enseña el reproductor/editor al elegir
+            # pista); la que suena de primeras, la principal (la de las entradas de «Audio»)
+            first = 1 if has_audio else 0
+            if has_audio:
+                cmd += ["-metadata:s:a:0", "title=Sonido principal",
+                        "-metadata:s:a:0", "handler_name=Sonido principal"]
+            for k, nm in enumerate(xa_names):
+                ai = first + k
+                cmd += ["-metadata:s:a:{0}".format(ai), "title={0}".format(nm),
+                        "-metadata:s:a:{0}".format(ai), "handler_name={0}".format(nm),
+                        "-b:a:{0}".format(ai), "128k"]
+            for ai in range(first + len(xa_names)):
+                cmd += ["-disposition:a:{0}".format(ai), "default" if ai == 0 else "0"]
         if outfile.lower().endswith(".mp4"):
             cmd += ["-movflags", "+faststart"]
         if plan.get("duration"):
@@ -1403,6 +1434,7 @@ def build_command(plan, outfile=None, warmup=0.0, t0=None, preview=True,
     if has_audio and use_meter and null_meter:
         cmd += ["-map", "[ameter]", "-f", "null", "-"]
     meta = {"pw": pw, "ph": ph, "W": W, "H": H, "has_audio": has_audio, "tiles": tiles[:n],
+            "xaudio": list(xa_names),
             "temp_on": [color_params(c.get("color"))["temp_on"] for c in cams]}
     return cmd, meta
 
@@ -1729,6 +1761,16 @@ def _local_ips():
     except Exception:
         pass
     return ips
+
+
+_LOCAL_IPS_C = [0.0, []]
+
+
+def _local_ips_cached(max_age=30.0):
+    """_local_ips(), recordada unos segundos (se mira cada segundo: ver CamApp._lan_sync)."""
+    if time.time() - _LOCAL_IPS_C[0] > max_age:
+        _LOCAL_IPS_C[:] = [time.time(), _local_ips()]
+    return _LOCAL_IPS_C[1]
 
 
 def _find_vlc():
@@ -2443,6 +2485,135 @@ def _host_local():
     """«nombre-del-pc.local»: el nombre que iPhone/iPad (y muchos otros) resuelven solos."""
     name = re.sub(r"[^a-z0-9\-]", "", (socket.gethostname() or "").split(".")[0].lower())
     return (name + ".local") if name else ""
+
+
+# ---- Los otros cam-ui de la misma red (pack 61): cada cam-ui con «En la red» encendida se anuncia
+# cada LAN_EVERY s por UDP (difusión a toda la red local, en LAN_PORT) con su nombre y el puerto de
+# «En la red»; todos escuchan ahí, y los que oyen aparecen solos en la lista de cámaras (sin
+# marcar), como si se hubieran añadido a mano con su dirección. Solo el nombre y el puerto: nada
+# más de este equipo. Windows puede preguntar si se deja a Python usar la red (redes privadas: sí).
+LAN_PORT = 8557
+LAN_EVERY = 2.0
+LAN_FORGET = 9.0                       # sin oír a uno en este tiempo, se da por ido
+
+
+class LanFinder:
+    """Anuncia este cam-ui (si offer: «En la red» encendida) y oye a los demás (ver LAN_PORT).
+    peers(): [{"id", "name", "ip", "port"}] de los oídos hace menos de LAN_FORGET s."""
+
+    def __init__(self, port=LAN_PORT, targets=None):
+        self.port = int(port)
+        self.id = secrets.token_hex(6)
+        self.name = (socket.gethostname() or "PC").split(".")[0][:40]
+        self.offer = None               # puerto de «En la red» que se anuncia (None: nada)
+        self.targets = targets          # a dónde se manda (None: difusión, ver _targets)
+        self._peers = {}
+        self._lk = threading.Lock()
+        self._stop = threading.Event()
+        self._sock = None
+        self.listening = False
+
+    def start(self):
+        s_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s_.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s_.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+        try:
+            s_.bind(("", self.port))
+            self.listening = True
+        except OSError as e:
+            log.warning("buscar otros cam-ui en la red: no se puede escuchar en el puerto UDP %d "
+                        "(%s); este PC se anuncia igual, pero no verá a los demás", self.port, e)
+        s_.settimeout(0.5)
+        self._sock = s_
+        if self.listening:
+            threading.Thread(target=self._recv, daemon=True).start()
+        threading.Thread(target=self._beacon, daemon=True).start()
+        self._send({"camui": 1, "id": self.id, "q": 1})       # ¿quién hay? (contestan ya)
+
+    def stop(self):
+        self._stop.set()
+        s_, self._sock = self._sock, None
+        if s_ is not None:
+            try:
+                s_.close()
+            except OSError:
+                pass
+
+    def _targets(self):
+        if self.targets is not None:
+            return list(self.targets)
+        out = [("255.255.255.255", self.port)]
+        for ip in _local_ips_cached():   # y la de cada red de este PC (Windows solo usa una tarjeta
+            p_ = ip.split(".")           # para 255.255.255.255)
+            if len(p_) == 4 and not ip.startswith("127."):
+                out.append((".".join(p_[:3] + ["255"]), self.port))
+        return out
+
+    def _msg(self):
+        return {"camui": 1, "id": self.id, "name": self.name, "port": int(self.offer),
+                "pack": APP_PACK}
+
+    def _send(self, msg, to=None):
+        s_ = self._sock
+        if s_ is None:
+            return
+        data = json.dumps(msg).encode("utf-8")
+        for t in ([to] if to else self._targets()):
+            try:
+                s_.sendto(data, t)
+            except OSError:
+                pass
+
+    def _beacon(self):
+        while not self._stop.is_set():
+            if self.offer:
+                self._send(self._msg())
+            if self._stop.wait(LAN_EVERY):
+                return
+
+    def _recv(self):
+        while not self._stop.is_set():
+            s_ = self._sock
+            if s_ is None:
+                return
+            try:
+                data, addr = s_.recvfrom(2048)
+            except socket.timeout:
+                continue
+            except OSError:
+                if self._stop.wait(0.5):
+                    return
+                continue
+            try:
+                m = json.loads(data.decode("utf-8"))
+            except Exception:
+                continue
+            if not isinstance(m, dict) or m.get("camui") != 1 or m.get("id") == self.id:
+                continue
+            if m.get("q"):
+                if self.offer:
+                    self._send(self._msg())           # alguien acaba de llegar: que nos vea ya
+                continue
+            try:
+                port = int(m.get("port"))
+            except (TypeError, ValueError):
+                continue
+            if not 0 < port < 65536:
+                continue
+            name = re.sub(r"[\x00-\x1f<>\"]", "", str(m.get("name") or "PC"))[:40] or "PC"
+            with self._lk:
+                new = m["id"] not in self._peers
+                self._peers[str(m["id"])] = {"id": str(m["id"]), "name": name, "ip": addr[0],
+                                            "port": port, "t": time.time()}
+            if new:
+                log.info("en la red: hay otro cam-ui, «%s» (%s:%d)", name, addr[0], port)
+
+    def peers(self):
+        now = time.time()
+        with self._lk:
+            for k in [k for k, v in self._peers.items() if now - v["t"] > LAN_FORGET]:
+                del self._peers[k]
+            return [dict(v) for v in self._peers.values()]
 
 
 class IpServer:
@@ -3621,6 +3792,17 @@ PHONECAM_STALE_SECONDS = 8             # sin fotogramas nuevos este tiempo: la c
 PHONECAM_STATS_SECONDS = 5.0           # cada cuánto se anota en camui.log cómo llega cada móvil
 PHONECAM_INFLIGHT = 2                  # fotogramas que el móvil puede estar enviando a la vez
 PHONECAM_SLOW_FPS = 10                 # por debajo, la página del móvil avisa de que va lenta
+# ---- el sonido de los móviles (pack 61): cada uno, en su propia pista de la grabación ----
+PHONE_AUDIO_CHUNK_S = 0.15             # el móvil lo manda a trozos de esto (más o menos)
+PHONE_AUDIO_MAX = 1024 * 1024          # tope de tamaño por trozo recibido (~10 s a 48 kHz)
+PHONE_AUDIO_RATE = 48000               # las pistas aparte de la grabación
+PHONE_AUDIO_KEEP = 6.0                 # (s) sonido de cada móvil que se guarda en memoria
+PHONE_AUDIO_LAG = 0.5                  # (s) ffmpeg recibe ese sonido con este retraso: lo que
+                                       # tarda en llegar un trozo, con margen para la wifi
+PHONE_AUDIO_WINDOW = 4.0               # (s) ver AudioFeed: lo menos que han tardado los trozos
+PHONE_AUDIO_STRETCH = 0.005            # ver AudioFeed: lo más que se estira/encoge para seguir
+PHONE_AUDIO_JUMP = 0.08                # (s) un desfase mayor se corrige de golpe
+PHONE_AUDIO_ACTIVE_S = 3.0             # un móvil «tiene sonido» si llegó algo en estos segundos
 PHONECAM_AUTO_LOW_FPS = 14             # «Auto»: por debajo, baja un escalón de resolución
 PHONECAM_KEEPALIVE_S = 20              # una conexión del móvil sin usar se cierra tras esto
 PHONECAM_SESSION_MAX_AGE = 120         # sesiones así de caducadas se olvidan del todo (no acumular)
@@ -3861,7 +4043,8 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
   <div id="status">Esta p&aacute;gina convierte la c&aacute;mara de este m&oacute;vil en una
     c&aacute;mara m&aacute;s del mosaico de cam-ui.</div>
   <div id="big">
-    <div>Al tocar «Empezar» se pedir&aacute; permiso de c&aacute;mara; en cuanto lo des,
+    <div>Al tocar «Empezar» se pedir&aacute; permiso de c&aacute;mara (y de micro: su sonido
+    se graba en una pista aparte); en cuanto lo des,
     aparecer&aacute;s solo en el mosaico de cam-ui, sin tocar nada m&aacute;s all&iacute;.
     Mant&eacute;n esta p&aacute;gina abierta mientras quieras seguir emitiendo.</div>
     <button id="start">&#9654;&#65039; Empezar</button>
@@ -3893,6 +4076,13 @@ var canvas = document.createElement("canvas");
 var ctx2d = canvas.getContext("2d");
 var stream = null, timer = null, inflight = 0, seq = 0, facing = "environment", wakeLock = null;
 var lastStats = "";   // lo que tardó el fotograma anterior: va en X-Camui-Stats (solo diagnóstico)
+// ---- el sonido del micro (pack 61): va aparte, a /cam/audio/<sid>, a trozos de ~0,15 s en
+// PCM de 16 bits, numerados por su primera muestra (X-Camui-AFrame) contando desde que se
+// encendió el sonido de esta página -- cam-ui pone cada muestra en la hora de su reloj (ver
+// AudioFeed) y la graba en una pista aparte, una por móvil. Sin permiso de micro, solo vídeo.
+var actx = null, anode = null, asrc = null, aRate = 0, aFrame = 0, aOn = false;
+var aPend = [], aPendN = 0, aPendStart = 0, aBusy = false, aWant = true, aState = "";
+var A_CHUNK_S = __PHONECAM_ACHUNK__, A_MAX_PEND_S = 2.0;
 // Hasta PHONECAM_INFLIGHT fotogramas enviándose a la vez (cada uno por su conexión, que se
 // reutiliza: keep-alive). Con uno solo, cada fotograma esperaba al anterior entero -- ida y
 // vuelta incluida -- y un iPad real se quedaba en ~3 fps con 220-400 ms por envío, tardara lo
@@ -3982,7 +4172,7 @@ function sendFrame() {
         var fps = span > 0.8 ? (sentTimes.length - 1) / span : 0;
         adapt(fps, span);
         var txt = "Enviando a " + pcName + (fps ? " · " + Math.round(fps) + " fps" : "") +
-                  " · " + qualityLabel();
+                  " · " + qualityLabel() + micLabel();
         if (fps && fps < __PHONECAM_SLOW_FPS__ && span > 2) {
           setStatus("⚠️ " + txt + " — la wifi no da para más: acércate al router o usa la de 5 GHz",
                     "slow");
@@ -3999,14 +4189,113 @@ function sendFrame() {
   }, "image/jpeg", __PHONECAM_JPEG_QUALITY__);
 }
 
+function micLabel() {
+  return aState === "on" ? " · 🎤" : aState === "no" ? " · sin micro" : "";
+}
+function audioBlock(x) {
+  // cada bloque que da el micro (o silencio si ahora mismo no hay micro conectado: así la cuenta
+  // de muestras sigue al reloj aunque se cambie de cámara)
+  if (aOn) {
+    if (!aPendN) { aPendStart = aFrame; }
+    aPend.push(x);
+    aPendN += x.length;
+    while (aPendN > aRate * A_MAX_PEND_S && aPend.length > 1) {   // cam-ui no contesta: fuera lo viejo
+      var d = aPend.shift();
+      aPendN -= d.length;
+      aPendStart += d.length;
+    }
+    if (!aBusy && aPendN >= aRate * A_CHUNK_S) { sendAudio(); }
+  }
+  aFrame += x.length;
+}
+function sendAudio() {
+  var pcm = new Int16Array(aPendN), k = 0;
+  aPend.forEach(function (b) {
+    for (var i = 0; i < b.length; i++) {
+      var y = b[i];
+      pcm[k++] = y >= 1 ? 32767 : y <= -1 ? -32768 : Math.round(y * 32767);
+    }
+  });
+  var first = aPendStart;
+  aPend = []; aPendN = 0;
+  aBusy = true;
+  fetch("/cam/audio/" + sid, {method: "POST", body: pcm.buffer,
+        headers: {"X-Camui-Rate": String(aRate), "X-Camui-AFrame": String(first),
+                  "Content-Type": "application/octet-stream"}})
+    .catch(function () {})
+    .finally(function () { aBusy = false; });
+}
+function audioInit() {
+  // en el mismo toque de «Empezar»: iOS solo deja arrancar el sonido así
+  if (actx) {
+    if (actx.state === "suspended") { actx.resume().catch(function () {}); }
+    return;
+  }
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) { aWant = false; return; }
+  try { actx = new AC(); } catch (e) { actx = null; aWant = false; return; }
+  aRate = actx.sampleRate;
+  var useSP = function () {
+    var sp = actx.createScriptProcessor(4096, 1, 1);
+    sp.onaudioprocess = function (ev) {
+      audioBlock(new Float32Array(ev.inputBuffer.getChannelData(0)));
+      ev.outputBuffer.getChannelData(0).fill(0);
+    };
+    sp.connect(actx.destination);          // (si no, no avanza; lo que sale es silencio)
+    anode = sp;
+    if (stream) { audioAttach(stream); }
+  };
+  if (actx.audioWorklet && window.AudioWorkletNode && window.Blob && window.URL) {
+    var code = "class P extends AudioWorkletProcessor{constructor(){super();" +
+      "this.b=new Float32Array(2048);this.n=0;}process(ins){var c=ins[0]&&ins[0][0];" +
+      "var m=c?c.length:128;for(var i=0;i<m;i++){this.b[this.n++]=c?c[i]:0;" +
+      "if(this.n===this.b.length){this.port.postMessage(this.b);this.b=new Float32Array(2048);" +
+      "this.n=0;}}return true;}}registerProcessor('camui-mic',P);";
+    var url = URL.createObjectURL(new Blob([code], {type: "application/javascript"}));
+    actx.audioWorklet.addModule(url).then(function () {
+      var nd = new AudioWorkletNode(actx, "camui-mic", {numberOfInputs: 1, numberOfOutputs: 1,
+                                                       outputChannelCount: [1]});
+      nd.port.onmessage = function (ev) { audioBlock(ev.data); };
+      nd.connect(actx.destination);
+      anode = nd;
+      if (stream) { audioAttach(stream); }
+    }).catch(useSP);
+  } else {
+    useSP();
+  }
+  if (actx.state === "suspended") { actx.resume().catch(function () {}); }
+}
+function audioAttach(s) {
+  if (asrc) { try { asrc.disconnect(); } catch (e) {} asrc = null; }
+  var tr = s.getAudioTracks ? s.getAudioTracks() : [];
+  if (!actx || !anode || !tr.length) { return; }
+  try {
+    asrc = actx.createMediaStreamSource(new MediaStream([tr[0]]));
+    asrc.connect(anode);
+    aOn = true;
+  } catch (e) { asrc = null; }
+}
+
 function startCapture() {
-  navigator.mediaDevices.getUserMedia({
-    video: {facingMode: facing, width: {ideal: 1920}, height: {ideal: 1080},
-           frameRate: {ideal: __PHONECAM_FPS__}},
-    audio: false
+  var vid = {facingMode: facing, width: {ideal: 1920}, height: {ideal: 1080},
+             frameRate: {ideal: __PHONECAM_FPS__}};
+  // el micro sin las «mejoras» de las llamadas (cancelar eco, quitar ruido, volumen automático):
+  // para grabar, el sonido tal cual
+  var mic = aWant && actx ? {echoCancellation: false, noiseSuppression: false,
+                             autoGainControl: false} : false;
+  navigator.mediaDevices.getUserMedia({video: vid, audio: mic}).catch(function (err) {
+    if (!mic) { throw err; }
+    // sin micro (no dio permiso, no hay, está ocupado...): solo la imagen, como antes
+    aWant = false;
+    aState = "no";
+    return navigator.mediaDevices.getUserMedia({video: vid, audio: false});
   }).then(function (s) {
     stream = s;
     v.srcObject = s;
+    if (s.getAudioTracks && s.getAudioTracks().length) {
+      aState = "on";
+      audioAttach(s);
+    }
     big.style.display = "none";
     bar.style.display = "flex";
     setStatus("Conectado — enviando a cam-ui…", "ok");
@@ -4022,6 +4311,8 @@ function startCapture() {
 
 function stopCapture() {
   if (timer) { clearInterval(timer); timer = null; }
+  aOn = false; aPend = []; aPendN = 0;
+  if (asrc) { try { asrc.disconnect(); } catch (e) {} asrc = null; }
   if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
   if (wakeLock) { wakeLock.release().catch(function () {}); wakeLock = null; }
   v.srcObject = null;
@@ -4035,6 +4326,7 @@ document.getElementById("start").onclick = function () {
     setStatus("Este navegador no deja usar la cámara aquí.", "err");
     return;
   }
+  if (aWant) { audioInit(); }
   startCapture();
 };
 document.getElementById("stop").onclick = stopCapture;
@@ -4075,7 +4367,8 @@ _PHONECAM_HTML = _PHONECAM_HTML.replace("__PHONECAM_INFLIGHT__", str(PHONECAM_IN
     "__PHONECAM_LOW_FPS__", str(PHONECAM_AUTO_LOW_FPS)).replace(
     "__PHONECAM_INTERVAL_MS__", str(int(round(1000.0 / PHONECAM_FPS)))
 ).replace("__PHONECAM_JPEG_QUALITY__", str(PHONECAM_JPEG_QUALITY)
-).replace("__PHONECAM_FPS__", str(PHONECAM_FPS)).encode("utf-8")
+).replace("__PHONECAM_FPS__", str(PHONECAM_FPS)).replace(
+    "__PHONECAM_ACHUNK__", str(PHONE_AUDIO_CHUNK_S)).encode("utf-8")
 
 
 # ---- «/add»: la puerta de entrada fácil de escribir a mano (dirección fija, sin ningún código
@@ -4742,6 +5035,123 @@ class SyncBeacon:
         return time.time() - self.ready_t < secs
 
 
+class AudioFeed:
+    """Sonido que llega a trozos por la red -- el micro de un móvil (ver _PHONECAM_HTML) --,
+    numerado por muestras desde que empezó, puesto aquí en la hora del reloj del PC para grabarlo
+    en su propia pista (ver _HubSession._audio_writer).
+
+    Cada trozo dice el número de su primera muestra (frame) y su ritmo (rate). Su última muestra
+    ya se había oído cuando llegó el trozo, así que «llegada - (frame + n) / rate» es una cota de
+    la hora (del PC) de la muestra 0. Se usa la más baja de los últimos PHONE_AUDIO_WINDOW s: la
+    de los trozos que menos tardaron en llegar -- la wifi solo puede retrasar, nunca adelantar --,
+    así que las esperas de la wifi no mueven el sonido; y si el reloj del móvil va un pelo más
+    rápido o más lento que el del PC, o el móvil se salta un trozo, la cota se mueve con él.
+
+    Para que eso no se oiga a saltos, cada trozo que sigue al anterior empieza justo donde acabó
+    aquél, y solo se estira o se encoge (hasta PHONE_AUDIO_STRETCH, medio por ciento: no se nota)
+    para ir llevando su final a donde dice la cota; un desfase de más de PHONE_AUDIO_JUMP (un hueco
+    en el envío, el móvil en segundo plano...) se corrige de golpe. Y en los primeros
+    PHONE_AUDIO_WINDOW s (aún no ha visto los trozos más rápidos), siempre de golpe: así se asienta
+    enseguida, en vez de ir acercándose poco a poco durante medio minuto."""
+
+    def __init__(self, keep=PHONE_AUDIO_KEEP):
+        self._lk = threading.Lock()
+        self.keep = float(keep)
+        self._chunks = deque()       # [hora de su 1ª muestra, hora del final, muestras float32,
+                                     #  1ª muestra del que le sigue pegado (o None)]
+        self._cs = deque()           # (llegada, cota)
+        self._next = None            # (frame que tocaría ahora, rate, hora donde acabó el último)
+        self._since = None           # cuándo empezó (o volvió a empezar) a llegar
+        self.last = 0.0              # cuándo llegó el último trozo
+        self.rate = 0
+        self.ch = 1                  # canales (1 el micro de un móvil; 2 el sonido de otro cam-ui)
+        self.jumps = 0               # desfases corregidos de golpe (diagnóstico)
+        self.peak = 0.0              # lo más fuerte del último trozo (0..1)
+
+    def push(self, pcm, rate, frame, arrival=None, ch=1):
+        """pcm: int16 little-endian (bytes o array), ch canales intercalados; frame: número de su
+        primera muestra; arrival: cuándo llegó (hora del PC). True si se aceptó."""
+        arrival = time.time() if arrival is None else float(arrival)
+        ch = max(1, min(2, int(ch)))
+        if isinstance(pcm, (bytes, bytearray, memoryview)):
+            x = np.frombuffer(bytes(pcm[:len(pcm) // (2 * ch) * 2 * ch]), dtype="<i2")
+        else:
+            x = np.asarray(pcm, dtype=np.int16).ravel()
+        x = x[:len(x) // ch * ch].reshape(-1, ch)
+        n, rate, frame = len(x), int(rate), int(frame)
+        if n == 0 or not 8000 <= rate <= 192000 or frame < 0:
+            return False
+        y = x.astype(np.float32) / 32768.0
+        dur = n / float(rate)
+        with self._lk:
+            nx = self._next
+            if nx is not None and (rate != nx[1] or frame < nx[0] - rate or ch != self.ch or
+                                   arrival - self.last > 2.0):
+                # otro ritmo, la cuenta empieza de nuevo (página recargada) o mucho rato sin nada
+                self._cs.clear()
+                nx = None
+            if nx is None:
+                self._since = arrival
+            self._cs.append((arrival, arrival - (frame + n) / float(rate)))
+            while self._cs[0][0] < arrival - PHONE_AUDIO_WINDOW:
+                self._cs.popleft()
+            c = min(b for _a, b in self._cs)
+            want0 = frame / float(rate) + c
+            want1 = want0 + dur
+            settled = arrival - self._since >= PHONE_AUDIO_WINDOW
+            if nx is not None and frame == nx[0] and (abs(want0 - nx[2]) <= PHONE_AUDIO_JUMP and
+                                                      (settled or abs(want0 - nx[2]) < 0.0005)):
+                t0 = nx[2]
+                k = max(-PHONE_AUDIO_STRETCH, min(PHONE_AUDIO_STRETCH, (want1 - t0 - dur) / dur))
+                t1 = t0 + dur * (1.0 + k)
+                if self._chunks and self._chunks[-1][1] == t0:
+                    self._chunks[-1][3] = y[0]        # para leer sin escalón entre los dos
+            else:
+                if nx is not None and settled:
+                    self.jumps += 1
+                t0, t1 = want0, want1
+            self._chunks.append([t0, t1, y, None])
+            while self._chunks and self._chunks[0][1] < arrival - self.keep:
+                self._chunks.popleft()
+            self._next = (frame + n, rate, t1)
+            self.last, self.rate, self.ch = arrival, rate, ch
+            self.peak = float(np.max(np.abs(y))) if n else 0.0
+        return True
+
+    def read(self, t, n, rate=PHONE_AUDIO_RATE, ch=None):
+        """n muestras (float32, -1..1) a «rate» por segundo desde la hora t (del PC); silencio
+        donde no hay nada (aún no ha llegado, ya se tiró, no se mandó). ch: canales que se
+        quieren (n × ch); sin decirlo, en mono y en una sola dimensión."""
+        tt = t + np.arange(n) / float(rate)
+        with self._lk:
+            have = self.ch
+            chunks = []
+            for c in reversed(self._chunks):      # (van por orden: lo que se pide, casi al final)
+                if c[1] <= tt[0]:
+                    if c[1] < tt[0] - 1.0:
+                        break
+                    continue
+                if c[0] <= tt[-1]:
+                    chunks.append(c)
+        out = np.zeros((n, have), np.float32)
+        for c0, c1, y, nxt in chunks:
+            if c1 <= tt[0] or c0 > tt[-1] or y.shape[1] != have:
+                continue
+            m = (tt >= c0) & (tt < c1)
+            if m.any():
+                pos = (tt[m] - c0) * (len(y) / (c1 - c0))
+                if nxt is not None:
+                    y = np.vstack([y, np.asarray(nxt, np.float32).reshape(1, -1)])
+                xp = np.arange(len(y))
+                for k in range(have):
+                    out[m, k] = np.interp(pos, xp, y[:, k])
+        if ch is None:
+            return out.mean(axis=1) if have > 1 else out[:, 0]
+        if ch == have:
+            return out
+        return np.repeat(out, ch, axis=1) if have == 1 else out.mean(axis=1, keepdims=True)
+
+
 class _PhoneStats:
     """Cómo llega un móvil (solo para camui.log, cada PHONECAM_STATS_SECONDS): fotogramas por
     segundo y el mayor hueco entre dos, tamaño y caudal, resolución, y lo que el propio móvil dice
@@ -4974,6 +5384,29 @@ class PhoneCamHub:
             s = self._sessions.get(sid)
             return None if s is None else (s["jpeg"], s["gen"], s["ts"])
 
+    def feed_audio(self, sid, data, rate, frame, arrival=None):
+        """Un trozo del sonido del micro de ese móvil (ver AudioFeed). True si se aceptó."""
+        with self._lk:
+            s = self._sessions.get(sid)
+            if s is None:
+                return False
+            af = s.get("audio")
+            if af is None:
+                af = s["audio"] = AudioFeed()
+                log.info("cámara del móvil «%s»: llega también su sonido (%s Hz)", s["name"], rate)
+        return af.push(data, rate, frame, arrival)
+
+    def audio_feed(self, sid):
+        """El AudioFeed de esa sesión (o None si nunca mandó sonido)."""
+        with self._lk:
+            s = self._sessions.get(sid)
+            return s.get("audio") if s else None
+
+    def audio_active(self, sid):
+        """¿Está llegando ahora el sonido de ese móvil?"""
+        f = self.audio_feed(sid)
+        return f is not None and time.time() - f.last < PHONE_AUDIO_ACTIVE_S
+
     def session_fps(self, sid):
         """Fotogramas por segundo que llegan de verdad de ese móvil (últimos 3 s), o None."""
         with self._lk:
@@ -5204,7 +5637,7 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         hub = self.server.hub
         path, _, qs = self.path.partition("?")
-        if not path.startswith("/cam/ingest/") and path != "/add/password":
+        if not path.startswith(("/cam/ingest/", "/cam/audio/")) and path != "/add/password":
             self._drain_body()
         if path in ("/sync/go", "/sync/started", "/sync/done"):
             params = self._parse_qs(qs)
@@ -5286,6 +5719,27 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
             url = "/cam?t={0}&sid={1}&dev={2}".format(hub.token, sid, dev)
             body = json.dumps({"ok": True, "url": url}).encode("utf-8")
             self._send(200, body, "application/json; charset=utf-8", cache=False)
+            return
+        if path.startswith("/cam/audio/"):
+            # el sonido del micro de ese móvil (pack 61): PCM de 16 bits, mono
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                rate = int(self.headers.get("X-Camui-Rate") or 0)
+                frame = int(self.headers.get("X-Camui-AFrame") or 0)
+            except ValueError:
+                n = rate = frame = -1
+            if n <= 0 or n > PHONE_AUDIO_MAX:
+                self.close_connection = True
+                self._send(413, b"", "text/plain")
+                return
+            try:
+                data = self.rfile.read(n)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                self.close_connection = True
+                return
+            arrival = time.time()
+            ok = hub.feed_audio(path[len("/cam/audio/"):], data, rate, frame, arrival)
+            self._send(200 if ok else 404, b"", "text/plain")
             return
         if not path.startswith("/cam/ingest/"):
             self._send(404, b"", "text/plain")
@@ -5840,11 +6294,12 @@ def _sync_run_ffmpeg(cmd, on_chunk=None, chunk=0, timeout=300):
 _SHOWINFO_PTS_RE = re.compile(r"\bn:\s*\d+\s+pts:\s*-?\d+\s+pts_time:\s*(-?[0-9.]+)")
 
 
-def sync_read_audio(path, ffmpeg=None, sr=16000):
+def sync_read_audio(path, ffmpeg=None, sr=16000, stream=0):
     """(hora del primer instante, muestras mono float32 a sr) del sonido de una grabación, con
     las horas de la propia grabación (-copyts: así casan con las del vídeo); (None, None) si no
-    tiene sonido."""
-    cmd = [ffmpeg or FFMPEG, "-hide_banner", "-nostdin", "-copyts", "-i", path, "-map", "0:a:0",
+    tiene sonido. stream: qué pista de sonido (0, la principal; 1... las de los móviles)."""
+    cmd = [ffmpeg or FFMPEG, "-hide_banner", "-nostdin", "-copyts", "-i", path,
+           "-map", "0:a:{0}".format(int(stream)),
            "-af", "ashowinfo,aresample={0},aformat=sample_fmts=flt:channel_layouts=mono".format(sr),
            "-f", "f32le", "-"]
     try:
@@ -6153,11 +6608,14 @@ def sync_video_lag(times, cells, lo, hi, code=None, bit=SYNC_BIT_S, info=None, q
     return Lf, float(len(seen)), spread
 
 
-def analyze_sync(path, tiles, W, H, labels, has_audio=True, ffmpeg=None, nbits=None, live=None):
+def analyze_sync(path, tiles, W, H, labels, has_audio=True, ffmpeg=None, nbits=None, live=None,
+                 xaudio=None):
     """Mide una grabación de prueba con la claqueta: {"audio": (hora, segundos oídos, desacuerdo)
     o None, "cams": {etiqueta: (hora, segundos vistos, desacuerdo) o None}}. nbits: los trozos
     del código que llegó a dar el móvil (si terminó antes). live: {etiqueta: hora (del PC) a la
-    que empezaba la claqueta en esa cámara} de las que salieron ✓ en directo (SyncLive.lags)."""
+    que empezaba la claqueta en esa cámara} de las que salieron ✓ en directo (SyncLive.lags).
+    xaudio: los nombres de las pistas de sonido aparte (las de los móviles, pack 61), en su orden:
+    cada una se mide igual que el sonido principal, en res["xaudio"][nombre]."""
     code = SYNC_CODE[:max(10, min(SYNC_MAX_BITS, int(nbits or SYNC_MAX_BITS)))]
     res = {"audio": None, "cams": {}, "info": {}}
     t_a = time.time()
@@ -6170,6 +6628,15 @@ def analyze_sync(path, tiles, W, H, labels, has_audio=True, ffmpeg=None, nbits=N
                  "empieza a {0:.4f} s, {1:.0f} s oídos, ±{2:.1f} ms".format(
                      res["audio"][0], res["audio"][1], res["audio"][2] * 1000)
                  if res["audio"] else ia.get("why"))
+    res["xaudio"] = {}
+    for k, nm in enumerate(xaudio or ()):
+        t0x, xx = sync_read_audio(path, ffmpeg, stream=(1 if has_audio else 0) + k)
+        ix = res["info"]["sonido de " + nm] = {}
+        rx = res["xaudio"][nm] = sync_audio_lag(t0x, xx, 16000, code, info=ix) \
+            if xx is not None else None
+        log.info("sincronizar: sonido de «%s»: %s", nm,
+                 "empieza a {0:.4f} s, {1:.0f} s oídos, ±{2:.1f} ms".format(rx[0], rx[1], rx[2] * 1000)
+                 if rx else ix.get("why") or "no se pudo leer")
     times, series = sync_read_video(path, tiles, W, H, ffmpeg)
     log.info("sincronizar: vídeo %d imágenes (%.1f s), %d casillas, código de %d trozos; leído en "
              "%.1f s", len(times), float(times[-1] - times[0]) if len(times) > 1 else 0.0,
@@ -6333,14 +6800,18 @@ class SyncLive:
         self._stop.set()
 
 
-def sync_corrections(res, delays, av):
+def sync_corrections(res, delays, av, xaudio=None):
     """Con lo medido (analyze_sync) y los ajustes con que se midió ({etiqueta: «Retardo ms»},
     «Ajuste A/V ms»): (nuevos retardos, nuevo ajuste A/V, {etiqueta: ms que llegaba tarde}), o
     None si no se vio ninguna. Todas a la vez que la más lenta: el sonido se retrasa lo que
     llega tarde la más lenta y cada cámara lo que le falta para ir con ella. Sin sonido medido,
     solo las cámaras entre sí (el sonido, como estaba con la más lenta). Una cámara que no vio la
     claqueta sigue como estaba respecto al sonido. Al final, todo junto lo menos posible (el
-    retardo más pequeño, 0): mismo resultado con menos espera."""
+    retardo más pequeño, 0): mismo resultado con menos espera.
+
+    xaudio (pack 61): {nombre de la pista de un móvil: su retardo respecto al sonido principal
+    con el que se midió, ms}. Entonces devuelve además, cuarto, {nombre: el nuevo} de las que
+    oyeron la claqueta (res["xaudio"]): que suenen a la vez que el vídeo, como el principal."""
     cams = dict((l, r) for l, r in (res.get("cams") or {}).items() if r and l in delays)
     if not cams:
         return None
@@ -6354,7 +6825,20 @@ def sync_corrections(res, delays, av):
     lim = SYNC_LIMIT_MS
     new = dict((l, int(round(max(-lim, min(lim, v - m))))) for l, v in new.items())
     newA = int(round(max(-lim, min(lim, newA - m))))
-    return new, newA, dict((l, int(round(v))) for l, v in late.items())
+    late = dict((l, int(round(v))) for l, v in late.items())
+    if xaudio is None:
+        return new, newA, late
+    # la claqueta, tras ajustar, se ve en todas a la hora de la más lenta (T, con la cuenta de la
+    # prueba); cada pista de móvil, que la oyó en p con «Ajuste A/V + su retardo», se mueve hasta
+    # ahí; y como el «Ajuste A/V» se le suma siempre, lo suyo es lo que queda
+    T = max(r[0] for r in cams.values())
+    xnew = {}
+    for nm, rel in xaudio.items():
+        r = (res.get("xaudio") or {}).get(nm)
+        if r:
+            v = float(av) + float(rel) + (T - r[0]) * 1000.0 - m - newA
+            xnew[nm] = int(round(max(-lim, min(lim, v))))
+    return new, newA, late, xnew
 
 
 def _yuv_fit(data, sw, sh, dw, dh):
@@ -6711,14 +7195,100 @@ class _NetSource(_HubSource):
         self.reader = ""
         self._conn = None
         self._mjpeg_no = False        # ya se vio que no es MJPEG por HTTP: directamente ffmpeg
+        self.afeed = None             # su sonido (pack 61), si es otro cam-ui y manda
+        self._aproc = None
+        self._aconn = None
 
     def close(self):
         _HubSource.close(self)
-        c = self._conn
-        if c is not None and c.sock is not None:
+        for c in (self._conn, self._aconn):
+            if c is not None and c.sock is not None:
+                try:
+                    c.sock.shutdown(socket.SHUT_RDWR)     # que no se quede esperando al siguiente
+                except OSError:
+                    pass
+        self._kill_aproc()
+
+    def _kill_aproc(self):
+        p, self._aproc = self._aproc, None
+        if p is not None and p.poll() is None:
             try:
-                c.sock.shutdown(socket.SHUT_RDWR)     # que no se quede esperando al siguiente
-            except OSError:
+                p.kill()
+            except Exception:
+                pass
+
+    def _audio_loop(self, alive):
+        """(pack 61) El sonido de ese otro cam-ui (su «/audio.mp3»: lo de sus entradas de «Audio»),
+        para grabarlo en su propia pista. Se decodifica con un ffmpeg aparte y cada trozo se pone en
+        la hora de este PC (AudioFeed, como el micro de un móvil). Si no manda nada (no tiene
+        micro), se vuelve a mirar de vez en cuando."""
+        while alive.is_set() and not self.closed.is_set():
+            got = False
+            if getattr(self.hub, "net_audio", False):
+                try:
+                    got = self._audio_once(alive)
+                except Exception as e:
+                    log.info("concentrador «%s»: su sonido: %r", self.label, e)
+                finally:
+                    self._kill_aproc()
+            if self.closed.wait(2.0 if got else 5.0):
+                return
+
+    def _audio_once(self, alive):
+        u = urllib.parse.urlsplit(self.spec.strip())
+        c = self._aconn = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=5)
+        got = False
+        try:
+            c.request("GET", "/audio.mp3", headers={"User-Agent": "cam-ui"})
+            r = c.getresponse()
+            if r.status != 200:
+                return False
+            cmd = [self.hub.ffmpeg(), "-hide_banner", "-loglevel", "error", "-fflags", "nobuffer",
+                   "-probesize", "8192", "-analyzeduration", "0", "-f", "mp3", "-i", "pipe:0",
+                   "-f", "s16le", "-ac", "2", "-ar", str(PHONE_AUDIO_RATE), "-flush_packets", "1",
+                   "pipe:1"]
+            p = self._aproc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                               stderr=subprocess.DEVNULL, bufsize=0,
+                                               creationflags=CREATE_NO_WINDOW)
+
+            def pump():
+                try:
+                    while alive.is_set() and not self.closed.is_set():
+                        b = r.read1(4096) if hasattr(r, "read1") else r.read(1024)
+                        if not b:
+                            break
+                        p.stdin.write(b)
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        p.stdin.close()
+                    except Exception:
+                        pass
+            threading.Thread(target=pump, daemon=True).start()
+            f = self.afeed if self.afeed is not None else AudioFeed()
+            self.afeed = f
+            frame, blk = 0, PHONE_AUDIO_RATE // 50 * 4          # 20 ms, estéreo, 16 bits
+            buf = b""
+            while alive.is_set() and not self.closed.is_set():
+                b = p.stdout.read(blk - len(buf))
+                if not b:
+                    break
+                buf += b
+                if len(buf) < blk:
+                    continue
+                if not got:
+                    got = True
+                    log.info("concentrador «%s»: llega también su sonido", self.label)
+                f.push(buf, PHONE_AUDIO_RATE, frame, time.time(), ch=2)
+                frame += len(buf) // 4
+                buf = b""
+            return got
+        finally:
+            self._aconn = None
+            try:
+                c.close()
+            except Exception:
                 pass
 
     def need(self):
@@ -6874,6 +7444,7 @@ class _NetSource(_HubSource):
         alive = threading.Event()
         alive.set()
         threading.Thread(target=self._clock_loop, args=(alive,), daemon=True).start()
+        threading.Thread(target=self._audio_loop, args=(alive,), daemon=True).start()
         c = None
         got = False
         gaps, last_ts = deque(maxlen=60), None
@@ -6982,9 +7553,13 @@ class _HubSession:
     """Un arranque del ffmpeg del mosaico: un socket local por cámara (ffmpeg se conecta como
     cliente) y el reloj que, en cada tic, le da a cada una su fotograma. El tic j corresponde al
     instante t_start + j/fps y muestra lo captado hasta t_start + j/fps - D - el «Retardo ms» de
-    esa cámara: ffmpeg recibe todas al mismo ritmo, numeradas por orden, y no espera a ninguna."""
+    esa cámara: ffmpeg recibe todas al mismo ritmo, numeradas por orden, y no espera a ninguna.
 
-    def __init__(self, slots, fps, delay, t_start):
+    audio (pack 61): las pistas de sonido aparte de la grabación (el micro de cada móvil), cada
+    una por su socket: la muestra n es lo que se oyó en t_start - D + n/PHONE_AUDIO_RATE -- la
+    misma cuenta que el vídeo (el fotograma j es t_start - D + j/fps) --, así que van a la par."""
+
+    def __init__(self, slots, fps, delay, t_start, audio=None):
         self.fps, self.delay, self.t_start = max(1, int(fps)), float(delay), float(t_start)
         self._stop = threading.Event()
         self.ticks = self.late = self.dropped = 0
@@ -7004,10 +7579,20 @@ class _HubSession:
             src.keep = max(0.2, self.delay + max(0.0, d["delay"]) + HUB_KEEP_EXTRA)
             self.slots.append(d)
         self.ports = [d["port"] for d in self.slots]
+        self.atracks = []
+        for a in audio or ():
+            ls = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            ls.bind(("127.0.0.1", 0))
+            ls.listen(1)
+            ls.settimeout(0.5)
+            self.atracks.append(dict(a, ls=ls, port=ls.getsockname()[1], conn=None, sent=0))
+        self.aports = [a["port"] for a in self.atracks]
 
     def start(self):
         for d in self.slots:
             threading.Thread(target=self._writer, args=(d,), daemon=True).start()
+        for a in self.atracks:
+            threading.Thread(target=self._audio_writer, args=(a,), daemon=True).start()
         threading.Thread(target=self._clock, daemon=True).start()
 
     def _frame(self, d, target):
@@ -7100,8 +7685,65 @@ class _HubSession:
             except OSError:
                 pass
 
+    def _audio_writer(self, a):
+        """Una pista de sonido aparte: a ffmpeg, en bloques de 20 ms, PHONE_AUDIO_LAG s por detrás
+        de la hora (lo que tarda en llegar el sonido de un móvil, con margen)."""
+        conn = None
+        while not self._stop.is_set() and conn is None:
+            try:
+                conn, _a = a["ls"].accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+        if conn is None:
+            return
+        a["conn"] = conn
+        rate = PHONE_AUDIO_RATE
+        blk = rate // 50
+        t0 = self.t_start - self.delay
+        n = 0
+        ch = int(a.get("ch", 1) or 1)
+        zero = np.zeros((blk, ch), np.float32)
+        lag = PHONE_AUDIO_LAG + max(0.0, -float(a.get("delay", 0.0)))   # (adelantarla: esperar más)
+        try:
+            while not self._stop.is_set():
+                t = t0 + n / float(rate)
+                wait = t + blk / float(rate) + lag - time.time()
+                if wait > 0:
+                    if self._stop.wait(wait):
+                        break
+                elif wait < -HUB_QUEUE_SECONDS:
+                    # el PC se quedó parado: como el vídeo (ver _clock), se sigue desde ahora
+                    n = int((time.time() - lag - t0) * rate) // blk * blk
+                    continue
+                f = a["feed"]()
+                x = f.read(t - a.get("delay", 0.0), blk, rate, ch) if f is not None else zero
+                conn.sendall((np.clip(x, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
+                n += blk
+                a["sent"] = n
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
     def stop(self):
         self._stop.set()
+        for a in self.atracks:
+            for s in (a.get("conn"), a["ls"]):
+                if s is None:
+                    continue
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                try:
+                    s.close()
+                except OSError:
+                    pass
         for d in self.slots:
             with d["cv"]:
                 d["cv"].notify_all()
@@ -7136,6 +7778,7 @@ class CamHub:
         self._freed = {}              # dispositivo -> cuándo lo soltó su último proceso
         self.released_at = 0.0        # cuándo soltó las cámaras el ffmpeg del motor de siempre
         self.session = None
+        self.net_audio = False        # leer también el sonido de los otros cam-ui (pack 61)
 
     def ffmpeg(self):
         f = self._ffmpeg() if callable(self._ffmpeg) else self._ffmpeg
@@ -7217,12 +7860,23 @@ class CamHub:
             need = max(need, sl["src"].need() - sl["delay"])
         return need
 
-    def start_session(self, slots, fps, delay, t_start):
+    def start_session(self, slots, fps, delay, t_start, audio=None):
         self.end_session()
-        s = _HubSession(slots, fps, delay, t_start)
+        s = _HubSession(slots, fps, delay, t_start, audio)
         self.session = s
         s.start()
         return list(s.ports)
+
+    def audio_feed(self, src):
+        """El sonido (AudioFeed) de ("phone", sid) -- un móvil -- o ("net", spec) -- otro cam-ui
+        encadenado --, o None."""
+        if not isinstance(src, (tuple, list)):
+            src = ("phone", src)
+        if src[0] == "net":
+            s_ = self.sources.get(("net", src[1]))
+            return getattr(s_, "afeed", None)
+        pc = self.phonecam
+        return pc.audio_feed(src[1]) if pc is not None and hasattr(pc, "audio_feed") else None
 
     def end_session(self):
         s, self.session = self.session, None
@@ -7368,7 +8022,7 @@ class FFmpegEngine:
                 plan["ipout"]["aport"] = self.ipsrv.arm_audio()  # igual, para el sonido (si hay)
             else:
                 plan.pop("ipout", None)
-            t0 = self._hub_prepare(plan) if hub_on else time.time()
+            t0 = self._hub_prepare(plan, outfile) if hub_on else time.time()
             self.hub_on = hub_on
             if self.ipsrv is not None:
                 # con el concentrador, cada fotograma de «En la red» lleva la hora exacta a la que
@@ -7431,10 +8085,12 @@ class FFmpegEngine:
             attempt += 1
         return False, last or "ffmpeg terminó al iniciar."
 
-    def _hub_prepare(self, plan):
+    def _hub_prepare(self, plan, outfile=None):
         """(motor nuevo) Pone en marcha -- todas a la vez -- las cámaras que aún no lo estén,
         abre una sesión del concentrador y deja el plan listo para build_command. Devuelve el t0
-        del audio: el instante cuya imagen es el fotograma 0 (ver _HubSession)."""
+        del audio: el instante cuya imagen es el fotograma 0 (ver _HubSession). Grabando, con
+        plan["xaudio"] (las pistas de sonido aparte: [{"name", "sid", "delay" ms}]), también sus
+        sockets."""
         cams, labels = plan["cams"], plan.get("labels") or []
         fps = int(plan["fps"])
         srcs = self.hub.ensure(cams, labels, keep=bool(plan.get("_hub_keep")))
@@ -7449,10 +8105,20 @@ class FFmpegEngine:
                           "delay": float(c.get("delay", 0) or 0) / 1000.0,
                           "label": labels[i] if i < len(labels) else src.label})
         d = self.hub.plan_delay(slots)
+        audio = []
+        for a in (plan.get("xaudio") or ()) if outfile else ():
+            src = tuple(a.get("src") or ("phone", a.get("sid")))
+            audio.append({"name": a["name"], "delay": float(a.get("delay", 0) or 0) / 1000.0,
+                          "ch": int(a.get("ch", 1) or 1),
+                          "feed": (lambda src=src: self.hub.audio_feed(src))})
         t_start = time.time()
-        ports = self.hub.start_session(slots, fps, d, t_start)
+        ports = self.hub.start_session(slots, fps, d, t_start, audio)
         plan["hub"] = {"ports": ports, "sizes": [(sl["w"], sl["h"]) for sl in slots],
                        "pix": HUB_PIX, "delay": d}
+        if audio:
+            plan["hub"]["aports"] = list(self.hub.session.aports)
+            plan["hub"]["anames"] = [a["name"] for a in audio]
+            plan["hub"]["achans"] = [a["ch"] for a in audio]
         self.hub_delay = d
         raw = self.hub.raw_delay(slots)
         log.info("concentrador: %d cámara(s), D=%d ms, tamaños %s%s", len(slots), int(d * 1000),
@@ -9662,6 +10328,14 @@ class CamApp:
 
         log.info("init: config leida (%d claves)", len(self._cfg))
         self._make_vars()
+        self.hub.net_audio = bool(self.v_xaudio.get())
+        # los otros cam-ui de la red (pack 61): se anuncian y aparecen solos en la lista
+        self.lan = LanFinder()
+        self._lan_t = 0.0
+        try:
+            self.lan.start()
+        except Exception as e:
+            log.warning("buscar otros cam-ui en la red: %r", e)
         log.info("init: variables listas")
         self._apply_theme()
         log.info("init: tema aplicado")
@@ -10431,6 +11105,13 @@ class CamApp:
             self._av_reset, av = av, 0
         self.v_avoff = tk.IntVar(value=av)
         self.v_abuf = tk.IntVar(value=int(c.get("abuf", 50)))
+        # pack 61: el sonido de cada móvil, en su propia pista de la grabación (y lo que hay que
+        # retrasarlo, por nombre: ver _xaudio_now)
+        self.v_xaudio = tk.BooleanVar(value=bool(c.get("phone_audio", True)))
+        xd = c.get("phone_audio_delay")
+        self._xa_delay = dict((str(k), int(v)) for k, v in xd.items()
+                              if isinstance(v, (int, float))) if isinstance(xd, dict) else {}
+        self._rec_xaudio = []
         a = c.get("audio", {})
         self.arow = {"L": AudioRow(a.get("L"), self._on_change),
                      "R": AudioRow(a.get("R"), self._on_change)}
@@ -10969,6 +11650,25 @@ class CamApp:
             row=1, column=0, sticky="w", padx=8, pady=(0, 6))
         for v in (self.v_avoff, self.v_abuf):
             v.trace_add("write", lambda *_a: self.v_avsum.set(self._avsync_summary()))
+        # pack 61: el sonido de los móviles, cada uno en su pista
+        xf = ttk.Labelframe(tab, text="Sonido de los móviles")
+        xf.pack(fill="x", **pad)
+        self.chk_xaudio = ttk.Checkbutton(
+            xf, variable=self.v_xaudio, command=self._xaudio_changed,
+            text="Grabar el sonido de cada móvil en su propia pista")
+        self.chk_xaudio.grid(row=0, column=0, sticky="w", padx=6, pady=(6, 2))
+        ttk.Label(xf, style="Muted.TLabel", justify="left", wraplength=370,
+                  text="No se mezcla con L/R: va aparte, como un segundo idioma. Al verlo o "
+                       "editarlo se elige qué pista suena (la principal, la de arriba, es la "
+                       "que suena de primeras).").grid(row=1, column=0, sticky="w", padx=8)
+        self.v_xasum = tk.StringVar(value="")
+        ttk.Label(xf, style="Muted.TLabel", textvariable=self.v_xasum, wraplength=370,
+                  justify="left").grid(row=2, column=0, sticky="w", padx=8, pady=(2, 6))
+
+    def _xaudio_changed(self):
+        self.hub.net_audio = bool(self.v_xaudio.get())      # el de otros cam-ui, solo si hace falta
+        self.v_xasum.set(self._xaudio_summary())
+        self.save_config()
 
     def _build_out_tab(self, tab):
         pad = {"padx": 8, "pady": 4}
@@ -11298,8 +11998,9 @@ class CamApp:
                        "«salida en red» de otro PC con cam-ui -- la URL completa, terminada en "
                        "/stream.mjpg (algo como http://192.168.1.50:8554/stream.mjpg) -- para "
                        "encadenar varios equipos. El otro aparato y este ordenador deben estar "
-                       "en la misma red wifi, y el otro PC debe tener «En la red» activada. Solo "
-                       "vídeo, sin audio. Si esta cámara va lenta o a tirones: aquí no se puede "
+                       "en la misma red wifi, y el otro PC debe tener «En la red» activada (los "
+                       "otros cam-ui de la red aparecen solos en la lista; su sonido se graba en "
+                       "su propia pista). Si esta cámara va lenta o a tirones: aquí no se puede "
                        "elegir la resolución con la que llega, pero si el origen es otro PC con "
                        "cam-ui, en SU Ajustes → «En la red» → tamaño se puede bajar la que manda "
                        "-- pesa menos de recibir aquí sin tocar nada en este equipo."
@@ -12930,6 +13631,50 @@ class CamApp:
     def _fps(self):
         return max(5, min(60, _geti(self.v_fps, 30)))
 
+    def _xaudio_now(self, plan):
+        """Las pistas de sonido aparte para una grabación con este plan (pack 61): una por cada
+        móvil del mosaico cuyo sonido esté llegando ahora -- [{"name", "sid", "delay" ms}]. Solo
+        con el motor nuevo (es el concentrador el que las entrega a la par que el vídeo)."""
+        if not plan or not plan.get("hub") or not self.v_xaudio.get():
+            return []
+        out = []
+        for lab, c in zip(plan.get("labels") or [], plan.get("cams") or []):
+            src = self._xaudio_src(c.get("spec"))
+            f = self.hub.audio_feed(src) if src else None
+            if f is not None and time.time() - f.last < PHONE_AUDIO_ACTIVE_S:
+                # el «Ajuste A/V» (lo que se retrasa el sonido para ir con el vídeo) también les
+                # toca -- su micro, como el del PC, oye «ya» --, y además lo suyo, que mide
+                # «Sincronizar» con la claqueta (ver sync_corrections)
+                out.append({"name": lab, "src": src, "ch": f.ch,
+                            "delay": _geti(self.v_avoff) + int(self._xa_delay.get(lab, 0))})
+        return out
+
+    def _xaudio_src(self, spec):
+        """De dónde sale el sonido aparte de esa cámara: ("phone", sid) si es un móvil, ("net",
+        spec) si es de red (lo tendrá si es otro cam-ui), o None."""
+        sid = self._phone_sid_of(spec)
+        if sid:
+            return ("phone", sid)
+        if _is_net_spec(spec):
+            return ("net", CamHub.source_key({"spec": spec})[1])
+        return None
+
+    def _xaudio_summary(self):
+        """Lo que se ve en «Audio» bajo la casilla de las pistas de los móviles."""
+        if not self.v_xaudio.get():
+            return "Desactivado: el sonido de los móviles no se graba."
+        names = []
+        for lab in self.order:
+            src = self._xaudio_src((self.vdev.get(lab) or {}).get("spec"))
+            f = self.hub.audio_feed(src) if src else None
+            if f is not None and time.time() - f.last < PHONE_AUDIO_ACTIVE_S:
+                names.append(lab)
+        if not names:
+            return "Ahora no llega el sonido de ningún móvil ni de otro PC del mosaico."
+        return "Ahora llega el de: {0}.".format(", ".join(
+            "{0} ({1:+d} ms respecto al principal)".format(n, self._xa_delay[n])
+            if self._xa_delay.get(n) else n for n in names))
+
     def _audio_plan(self):
         rows_a = {}
         for side in "LR":
@@ -13023,6 +13768,7 @@ class CamApp:
                "hub_v": 2,
                "dir": self.v_dir.get(), "name": self.v_name.get(),
                "av_offset": _geti(self.v_avoff), "abuf": max(0, _geti(self.v_abuf, 50)),
+               "phone_audio": bool(self.v_xaudio.get()), "phone_audio_delay": dict(self._xa_delay),
                "av_ref": "clock" if (self.v_hub.get() or
                                      _pair_value(SYNCS, self.v_sync.get()) == "clock") else "device",
                "audio": {"L": self.arow["L"].to_cfg(), "R": self.arow["R"].to_cfg()}}
@@ -13039,7 +13785,8 @@ class CamApp:
         # las cámaras de móvil se añaden solas cuando el móvil se conecta de verdad (su URL
         # depende de la sesión en marcha, no sobrevive a cerrar cam-ui) -- no se guardan, para
         # no dejar entradas "Sin señal" huérfanas la próxima vez que se abra el programa.
-        cfg["net_cams"] = {lab: d for lab, d in self.net_cams.items() if not d.get("phone")}
+        cfg["net_cams"] = {lab: d for lab, d in self.net_cams.items()
+                           if not d.get("phone") and not d.get("lan")}
         try:
             with open(CONFIG, "w", encoding="utf-8") as f:
                 json.dump(cfg, f, ensure_ascii=False, indent=2)
@@ -14338,6 +15085,96 @@ class CamApp:
                           "Móvil «{0}» conectado: añadido al mosaico.").format(
                               cam.get("name") or name))
 
+    def _lan_sync(self):
+        """(cada segundo) Anuncia este cam-ui si «En la red» está encendida, y pone en la lista de
+        cámaras los otros cam-ui que se oyen en la red (sin marcar; como «🖥 <su nombre>») -- y
+        quita los que ya no se oyen, si no se estaban usando. Ver LanFinder."""
+        lan = getattr(self, "lan", None)
+        if lan is None:
+            return
+        lan.offer = self.ipsrv.port if (self.ipout_on and self.ipsrv.active) else None
+        if self.recording or self.busy or self.editing:
+            return
+        peers = lan.peers()
+        by_hand = [(d.get("spec") or "").strip() for lab, d in self.net_cams.items()
+                   if not d.get("lan") and not d.get("phone")]
+        mine = dict((lab, d) for lab, d in self.net_cams.items() if d.get("lan"))
+        changed = used = False
+        alive = set()
+        for p_ in peers:
+            url = "http://{0}:{1}/stream.mjpg".format(p_["ip"], p_["port"])
+            if any(self._lan_same(u, p_["ip"], p_["port"]) for u in by_hand):
+                continue                              # ya está, añadida a mano
+            lab = next((l for l, d in mine.items() if d.get("name") == p_["name"]), None)
+            if lab is None:
+                lab = base = "🖥 " + p_["name"]
+                n = 2
+                while lab in self.vdev or lab in self.net_cams:
+                    lab = "{0} #{1}".format(base, n)
+                    n += 1
+                cam = {"name": p_["name"], "alt": None, "label": lab, "spec": url, "net": True,
+                       "lan": True}
+                self.net_cams[lab] = mine[lab] = cam
+                self.vdevs.append(cam)
+                self.vdev[lab] = cam
+                if lab not in self.cams:              # con lo de la última vez, si se conoce
+                    self.cams[lab] = CamState(lab, self._cam_mem.get(lab), self._cb)
+                if self.cams[lab].use and lab not in self.order:
+                    self.order.append(lab)            # se usaba la otra vez: a su sitio
+                    used = True
+                log.info("en la red: «%s» añadido a la lista de cámaras (%s)", lab, url)
+                self._set_status("Hay otro cam-ui en la red: «{0}». Márcalo en la lista para "
+                                 "verlo aquí.".format(p_["name"]))
+                changed = True
+            elif mine[lab].get("spec") != url:        # cambió de dirección
+                mine[lab]["spec"] = url
+                changed = True
+                used = used or lab in self.order
+            alive.add(lab)
+        for lab, d in mine.items():
+            if lab not in alive and lab not in self.order:
+                self.net_cams.pop(lab, None)
+                self.vdevs = [x for x in self.vdevs if x.get("label") != lab]
+                self.vdev.pop(lab, None)
+                log.info("en la red: «%s» ya no se oye; se quita de la lista", lab)
+                changed = True
+        if changed:
+            self._fill_tree()
+            self._redraw_map()
+            self._update_info()
+            if used:
+                self._on_change()
+
+    def _lan_same(self, url, ip, port):
+        """¿Esa URL (una cámara de red añadida a mano) es el cam-ui que se anuncia desde ip:port?
+        Con nombre (omen.local) en vez de IP, se averigua su IP aparte, sin parar la ventana; y
+        127.0.0.1 es este mismo PC."""
+        try:
+            u = urllib.parse.urlsplit(url)
+            host, up = (u.hostname or "").lower(), u.port or 80
+        except ValueError:
+            return False
+        if up != int(port) or not host:
+            return False
+        mine = set(_local_ips_cached())
+        local = lambda h: h in ("127.0.0.1", "localhost") or h in mine
+        if host == ip or (local(host) and local(ip)):
+            return True
+        if re.match(r"^\d+\.\d+\.\d+\.\d+$", host):
+            return False
+        cache = self.__dict__.setdefault("_lan_dns", {})
+        if host not in cache:
+            cache[host] = "?"                         # mientras se averigua: por si acaso, sí
+
+            def look(h=host):
+                try:
+                    cache[h] = socket.gethostbyname(h)
+                except Exception:
+                    cache[h] = None
+            threading.Thread(target=look, daemon=True).start()
+        got = cache[host]
+        return got == "?" or got == ip or (got is not None and local(got) and local(ip))
+
     def _phonecam_reusable(self, name, url):
         """La casilla de una conexión anterior de este mismo móvil (mismo nombre, sin el «#2» que
         se le pone a una sesión nueva mientras la vieja no ha caducado) a la que sustituye url:
@@ -14400,6 +15237,10 @@ class CamApp:
         outfile = final if ext == "mkv" else final[:-4] + ".rec.mkv"
         self.rec_final = final
         self._rec_parts, self._rec_canvas = [outfile], None
+        plan["xaudio"] = self._rec_xaudio = self._xaudio_now(plan)
+        if self._rec_xaudio:
+            log.info("grabando: el sonido de %s, cada uno en su propia pista",
+                     ", ".join("«{0}»".format(a["name"]) for a in self._rec_xaudio))
         warm = max(1.0, self.eng.startup_time + 0.3)
         self.save_config()
         self._run_labels, self._run_color = list(plan["labels"]), dict(plan["run_color"])
@@ -14446,6 +15287,7 @@ class CamApp:
         stem = first[:-8] if first.endswith(".rec.mkv") else first[:-4]
         part = "{0}.parte{1}.rec.mkv".format(stem, len(self._rec_parts) + 1)
         self._rec_parts.append(part)
+        plan["xaudio"] = list(self._rec_xaudio)     # las mismas pistas en todos los trozos
         self._reseg_t = time.time()
         log.info("grabando: «%s» girada a %sx%s -> mosaico recolocado en el trozo %d (%s), vídeo %sx%s",
                  lab, size[0], size[1], len(self._rec_parts), part, m["W"], m["H"])
@@ -14775,9 +15617,13 @@ class CamApp:
         tmpdir = tempfile.mkdtemp(prefix="camui_sincronizar_")
         outfile = os.path.join(tmpdir, "prueba.mkv")
         aud = plan.get("audio") or {}
+        plan["xaudio"] = self._xaudio_now(plan)
         s = self._sync = {
             "run": run, "dir": tmpdir, "file": outfile, "labels": list(plan["labels"]),
             "delays": dict((l, _geti(self.cams[l].delay)) for l in plan["labels"]),
+            "xaudio": dict((a["name"], int(self._xa_delay.get(a["name"], 0)))
+                           for a in plan["xaudio"]),
+            "xorder": [a["name"] for a in plan["xaudio"]],
             "av": _geti(self.v_avoff), "has_audio": bool(aud.get("L") or aud.get("R")),
             "recording": False, "t_rec": 0.0, "t_started": 0.0, "t_done": 0.0}
         self._sync_result = ""
@@ -14861,7 +15707,8 @@ class CamApp:
             return analyze_sync(s["file"], s["tiles"], s["W"], s["H"], s["labels"],
                                 has_audio=s["has_audio"], ffmpeg=self.eng.ffmpeg,
                                 nbits=s.get("bits"),
-                                live=live.lags() if live is not None else None)
+                                live=live.lags() if live is not None else None,
+                                xaudio=s.get("xorder"))
 
         def done(res):
             self._lock(False)
@@ -14885,15 +15732,16 @@ class CamApp:
 
     def _sync_apply_result(self, s, res):
         """Aplica lo medido (sync_corrections) y devuelve el texto del resultado."""
-        corr = sync_corrections(res, s["delays"], s["av"])
+        corr = sync_corrections(res, s["delays"], s["av"], s.get("xaudio") or {})
         self._sync_map = {"phase": "medido", "sound": None,
                           "rows": [{"n": l, "st": "no", "ms": None} for l in s["labels"]]}
         if corr is None:
             return ("No se vio la claqueta en ninguna cámara: no se ha cambiado nada. Enseña la "
                     "pantalla del móvil a cada cámara, más cerca y unos segundos seguidos, mientras "
                     "parpadea.")
-        new, av, late = corr
-        self._sync_prev = (dict(s["delays"]), s["av"])
+        new, av, late, xnew = corr
+        self._sync_prev = (dict(s["delays"]), s["av"], dict(self._xa_delay))
+        self._xa_delay.update(xnew)
         self._sync_set(new, av)
         s["applied"] = True
         heard = res.get("audio") is not None
@@ -14939,6 +15787,13 @@ class CamApp:
             lines.append("• Sonido (oído {0}): Ajuste A/V {1} ms".format(seen(res["audio"]), av))
         else:
             lines.append("• Sonido: Ajuste A/V {0} ms".format(av))
+        for nm in s.get("xorder") or ():
+            r = (res.get("xaudio") or {}).get(nm)
+            if nm in xnew:
+                lines.append("• Sonido de «{0}» (oído {1}): {2:+d} ms respecto al principal".format(
+                    nm, seen(r), xnew[nm]))
+            else:
+                lines.append("• Sonido de «{0}»: no oyó los pitidos (sigue como estaba)".format(nm))
         if max(new.values()) > 400:
             lines.append("La vista previa irá unos {0} s por detrás: es lo que tarda en llegar "
                          "la más lenta.".format(("%.1f" % (max(new.values()) / 1000.0)).replace(".", ",")))
@@ -14966,8 +15821,9 @@ class CamApp:
     def _sync_undo(self):
         if self._sync_prev is None or self._sync is not None or self.recording:
             return
-        delays, av = self._sync_prev
+        delays, av, xa = self._sync_prev
         self._sync_prev = None
+        self._xa_delay = dict(xa)
         self._sync_set(delays, av)
         self._sync_result = "Deshecho: los retardos y el ajuste A/V vuelven a como estaban."
         self.phonecam.sync.set("esperando")
@@ -15121,6 +15977,14 @@ class CamApp:
                 self._draw_meters()
             if self._tick_n == 0 and self.ipsrv is not None:
                 self.ipsrv.hls_idle_check()       # apaga solo el ffmpeg de HLS si nadie lo mira
+            if time.time() - self._lan_t > 1.0:
+                self._lan_t = time.time()
+                self._lan_sync()
+            if time.time() - getattr(self, "_xasum_t", 0.0) > 1.0 and hasattr(self, "v_xasum"):
+                self._xasum_t = time.time()
+                txt = self._xaudio_summary()
+                if self.v_xasum.get() != txt:
+                    self.v_xasum.set(txt)
             if self._tick_n == 0 and self.phonecam is not None:
                 self.phonecam.drop_stale()        # olvida sesiones de móvil caducadas hace rato
                 if (self._phonecam_pair_shown_at and
@@ -15316,6 +16180,10 @@ class CamApp:
                 pass
             try:
                 self.ipsrv.close()
+            except Exception:
+                pass
+            try:
+                self.lan.stop()
             except Exception:
                 pass
             try:

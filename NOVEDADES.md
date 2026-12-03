@@ -1,5 +1,20 @@
 # Novedades de cam-ui
 
+## pack 61 — 2026.12.03
+- **El sonido de los móviles, cada uno en su propia pista.** La página del móvil pide también el
+  micro, y lo que oye se graba aparte, como un segundo idioma: no se mezcla ni sustituye el sonido
+  de las entradas de «Audio» (esa sigue siendo la pista que suena de primeras); en el reproductor
+  (VLC: Audio → Pista de audio) o en el editor se elige cuál suena, o se usan las dos. Cada pista
+  lleva el nombre del móvil. Va a la par que el vídeo aunque la wifi vaya a tirones (se coloca en
+  la hora a la que se oyó, no en la que llegó), y «Sincronizar» lo mide con la claqueta igual que
+  el principal y lo deja ajustado. Si no se da permiso de micro, el móvil manda solo la imagen,
+  como antes. En «Audio» hay una casilla para no grabarlo, y dice de qué móviles está llegando.
+- **Los otros cam-ui de la red aparecen solos en la lista de cámaras**, como «🖥 nombre del PC»,
+  sin marcar (se marcan para verlos en el mosaico). Hace falta que el otro tenga «En la red»
+  encendida. Su sonido (el de sus entradas de «Audio») se graba también en su propia pista, como
+  el de un móvil, y «Sincronizar» lo ajusta igual. Windows puede preguntar si deja a cam-ui usar
+  la red: en redes privadas, sí.
+
 ## pack 60 — 2026.11.26
 - **Cambiar cámaras de sitio arrastrando en la vista previa.** Pincha una cámara en la imagen y
   suéltala sobre otra: se cambian de sitio, como en el mapa pequeño del panel. Mientras arrastras,
