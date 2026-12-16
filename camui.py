@@ -1175,6 +1175,38 @@ def video_chain(i, cam, cw, ch, fps, clock, t0):
     return "[{0}:v]{1}[v{0}]".format(i, ",".join(f))
 
 
+_TQS = {}
+
+
+def input_queue_opts(ffmpeg, n=1024):
+    """Lo que va delante de cada «-i» para que ffmpeg guarde hasta n paquetes de esa entrada:
+    ["-thread_queue_size", "n"]... o nada, si este ffmpeg ya no lo admite ahí. En los de finales
+    de 2026, «-thread_queue_size» pasó a ser solo de las salidas («...per stream on the muxer»), y
+    puesto delante de una entrada es un error que no deja ni arrancar la vista previa («cannot be
+    applied to input url... Invalid argument»; camui.log de un usuario, pack 61). Se mira una vez
+    por ffmpeg (sin abrir nada: con una entrada que no existe, el fallo de la opción sale antes)."""
+    try:
+        key = (ffmpeg, os.path.getmtime(ffmpeg) if os.path.isfile(ffmpeg) else 0)
+    except OSError:
+        key = (ffmpeg, 0)
+    ok = _TQS.get(key)
+    if ok is None:
+        ok = True
+        try:
+            r = subprocess.run([ffmpeg, "-hide_banner", "-nostdin", "-thread_queue_size", "8",
+                                "-i", "camui-prueba-que-no-existe.invalid"],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.PIPE, timeout=15, creationflags=CREATE_NO_WINDOW)
+            err = r.stderr.decode("utf-8", "replace")
+            if "cannot be applied to input" in err or "Unrecognized option 'thread_queue_size'" in err:
+                ok = False
+                log.info("este ffmpeg no admite «-thread_queue_size» en las entradas: se quita")
+        except Exception:
+            pass                                  # (sin poder mirarlo, como siempre)
+        _TQS[key] = ok
+    return ["-thread_queue_size", str(int(n))] if ok else []
+
+
 def build_command(plan, outfile=None, warmup=0.0, t0=None, preview=True,
                   input_fn=None, ffmpeg=None):
     """plan = {cams:[{spec,mode,h,v,rot,delay,tile,zoom,cx,cy,color}],
@@ -1208,7 +1240,8 @@ def build_command(plan, outfile=None, warmup=0.0, t0=None, preview=True,
     cmd += ["-loglevel", "info", "-nostats"] if preview else ["-loglevel", "warning"]
     if clock:
         cmd.append("-copyts")
-    pre = ["-thread_queue_size", "1024"]
+    tqs = input_queue_opts(ffmpeg)
+    pre = list(tqs)
     if clock:
         pre += ["-use_wallclock_as_timestamps", "1"]
 
@@ -1220,7 +1253,7 @@ def build_command(plan, outfile=None, warmup=0.0, t0=None, preview=True,
             # motor nuevo: cada cámara llega del concentrador (ver CamHub) como vídeo crudo
             # a ritmo fijo por un socket local -- ffmpeg ya no abre ni espera a ninguna cámara
             hw, hh = hub["sizes"][i]
-            cmd += ["-thread_queue_size", "1024", "-f", "rawvideo", "-pix_fmt", hub.get("pix", HUB_PIX),
+            cmd += tqs + ["-f", "rawvideo", "-pix_fmt", hub.get("pix", HUB_PIX),
                     "-s", "{0}x{1}".format(hw, hh), "-framerate", str(fps),
                     "-i", "tcp://127.0.0.1:{0}".format(hub["ports"][i])]
         elif c.get("_offline"):
@@ -1305,7 +1338,7 @@ def build_command(plan, outfile=None, warmup=0.0, t0=None, preview=True,
     if hub is not None and outfile and hub.get("aports"):
         for k, port in enumerate(hub["aports"]):
             chans = hub.get("achans") or []
-            cmd += ["-thread_queue_size", "1024", "-f", "s16le", "-ar", str(PHONE_AUDIO_RATE),
+            cmd += tqs + ["-f", "s16le", "-ar", str(PHONE_AUDIO_RATE),
                     "-ac", str(chans[k] if k < len(chans) else 1),
                     "-i", "tcp://127.0.0.1:{0}".format(port)]
             fc.append("[{0}:a]asetpts=N/SR/TB,atrim=start={1:.3f},asetpts=PTS-STARTPTS[xa{2}]".format(
