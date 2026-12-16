@@ -84,8 +84,8 @@ CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
-APP_VERSION = "2026.12.03"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 61                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_VERSION = "2026.12.16"            # ha de coincidir con el archivo VERSION del repositorio
+APP_PACK = 62                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")

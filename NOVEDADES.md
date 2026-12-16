@@ -1,5 +1,11 @@
 # Novedades de cam-ui
 
+## pack 62 — 2026.12.16
+- **Arreglado: con un ffmpeg reciente, la vista previa no arrancaba** («Error al iniciar la vista
+  previa: Option thread_queue_size ... cannot be applied to input url tcp://127.0.0.1:...»). Los
+  ffmpeg más nuevos ya no admiten esa opción en las entradas; cam-ui la ponía en cada cámara y en
+  el micro. Ahora mira una vez si tu ffmpeg la admite y, si no, no la pone.
+
 ## pack 61 — 2026.12.03
 - **El sonido de los móviles, cada uno en su propia pista.** La página del móvil pide también el
   micro, y lo que oye se graba aparte, como un segundo idioma: no se mezcla ni sustituye el sonido
