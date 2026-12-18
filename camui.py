@@ -84,8 +84,8 @@ CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
-APP_VERSION = "2026.12.16"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 62                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_VERSION = "2026.12.18"            # ha de coincidir con el archivo VERSION del repositorio
+APP_PACK = 63                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -981,7 +981,33 @@ def plan_geometry(plan):
 # =====================================================================
 #  Construcción del comando ffmpeg (puro: se puede probar sin cámaras)
 # =====================================================================
-_NET_SCHEMES = ("http://", "https://", "rtsp://", "rtsps://")
+_NET_SCHEMES = ("http://", "https://", "rtsp://", "rtsps://", "rtmp://", "srt://")
+# (pack 63) «Recibir una emisión»: una «cámara de red» rtmp://0.0.0.0:<puerto>/... no se lee de
+# ningún sitio, sino que cam-ui la ESPERA: ffmpeg escucha en ese puerto y el aparato emite hacia
+# él (un iPhone/iPad con Larix Screencaster, su pantalla; OBS; cualquier emisor RTMP)
+RTMP_LISTEN_PORT = 1935
+# (pack 63) Dónde suele estar la imagen MJPEG de las apps de móvil y cámaras más comunes, si se da
+# solo la dirección de su página (http://192.168.1.50:8080): ScreenStream (la pantalla de Android),
+# IP Webcam, mjpg-streamer, ESP32-CAM, cámaras IP...
+MJPEG_GUESS_PATHS = ("/mjpeg", "/video", "/stream.mjpg", "/stream", "/?action=stream",
+                     "/mjpg/video.mjpg", "/videostream.cgi")
+
+
+def _is_listen_spec(spec):
+    """¿Es una emisión que se recibe (rtmp://0.0.0.0:puerto/...) en vez de una cámara a la que se
+    llama? Ver RTMP_LISTEN_PORT."""
+    try:
+        u = urllib.parse.urlsplit((spec or "").strip())
+    except ValueError:
+        return False
+    return u.scheme.lower() == "rtmp" and (u.hostname or "") in ("0.0.0.0", "")
+
+
+def listen_push_url(spec, host):
+    """Lo que hay que poner en el emisor (Larix Screencaster, OBS...) para mandar a esa emisión
+    que espera cam-ui: la misma dirección con la IP de este PC."""
+    u = urllib.parse.urlsplit(spec.strip())
+    return "rtmp://{0}:{1}{2}".format(host, u.port or RTMP_LISTEN_PORT, u.path or "/live/cam")
 
 # Tope de conexión/lectura (microsegundos) para una cámara de red, con -rw_timeout (genérico,
 # vale para http/https) y, en rtsp, también con el -timeout propio del demuxer. Sin esto, una
@@ -1018,6 +1044,10 @@ def _net_video_input(spec, opt=None, timeout_us=None):
     spec = spec.strip()
     t = str(NET_IO_TIMEOUT_US if timeout_us is None else timeout_us)
     pre = ["-rw_timeout", t]
+    if _is_listen_spec(spec):
+        # se espera a que alguien emita (sin tope); si deja de mandar, -rw_timeout lo da por
+        # acabado y se vuelve a esperar
+        return pre + ["-listen", "1", "-i", spec]
     if spec.lower().startswith(("rtsp://", "rtsps://")):
         pre += ["-rtsp_transport", "tcp", "-timeout", t]   # evita paquetes perdidos por UDP en wifi
     return pre + ["-i", spec]
@@ -4073,18 +4103,26 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
 <body>
 <div id="stage">
   <video id="v" autoplay playsinline muted></video>
-  <div id="status">Esta p&aacute;gina convierte la c&aacute;mara de este m&oacute;vil en una
-    c&aacute;mara m&aacute;s del mosaico de cam-ui.</div>
+  <div id="status">Esta p&aacute;gina convierte la c&aacute;mara de este m&oacute;vil (o, desde un
+    ordenador, su pantalla) en una c&aacute;mara m&aacute;s del mosaico de cam-ui.</div>
   <div id="big">
     <div>Al tocar «Empezar» se pedir&aacute; permiso de c&aacute;mara (y de micro: su sonido
     se graba en una pista aparte); en cuanto lo des,
     aparecer&aacute;s solo en el mosaico de cam-ui, sin tocar nada m&aacute;s all&iacute;.
     Mant&eacute;n esta p&aacute;gina abierta mientras quieras seguir emitiendo.</div>
     <button id="start">&#9654;&#65039; Empezar</button>
+    <div id="scrwrap" style="display:none"><button id="screen">&#128421;&#65039; Compartir la
+      pantalla</button>
+      <div style="font-size:13px;opacity:.8;margin-top:6px">La pantalla entera, una ventana o una
+      pesta&ntilde;a; marca &laquo;compartir el audio&raquo; si quieres su sonido (si no, va el del
+      micro).</div></div>
     <div><button class="view">&#128250; Ver lo que sale del PC</button></div>
   </div>
   <div id="bar">
     <button id="flip">&#128260; Cambiar c&aacute;mara</button>
+    <button id="toscreen" style="display:none">&#128421;&#65039; Pantalla</button>
+    <button id="rescreen" style="display:none">&#128421;&#65039; Cambiar lo que se comparte</button>
+    <button id="tocam" style="display:none">&#128247; C&aacute;mara</button>
     <button id="stop">&#9208;&#65039; Detener</button>
     <select id="quality" title="Calidad de lo que se env&iacute;a">
       <option value="auto">Auto</option>
@@ -4108,6 +4146,17 @@ var bar = document.getElementById("bar");
 var canvas = document.createElement("canvas");
 var ctx2d = canvas.getContext("2d");
 var stream = null, timer = null, inflight = 0, seq = 0, facing = "environment", wakeLock = null;
+// ---- compartir la pantalla (pack 63): desde un ordenador (los navegadores de los móviles aún no
+// lo dejan). Lo mismo que la cámara -- fotogramas a /cam/ingest, sonido a /cam/audio --, con dos
+// diferencias: la página suele quedar tapada (se está enseñando otra cosa), y ahí el navegador
+// casi para sus temporizadores: el ritmo lo marca un «worker», que no se frena; y los fotogramas se
+// sacan de la propia pista (MediaStreamTrackProcessor, en Chrome/Edge) en vez del <video>, que en
+// segundo plano puede dejar de pintarse. Y una pantalla quieta casi no da fotogramas nuevos: se
+// repite el último una vez por segundo, para que cam-ui no la dé por caída.
+var mode = "cam";
+var canScreen = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+var tickWorker = null, tickGen = 0, trackReader = null, newFrame = null;
+var lastBlob = null, lastSentAt = 0, lastFrameAt = 0;
 var lastStats = "";   // lo que tardó el fotograma anterior: va en X-Camui-Stats (solo diagnóstico)
 // ---- el sonido del micro (pack 61): va aparte, a /cam/audio/<sid>, a trozos de ~0,15 s en
 // PCM de 16 bits, numerados por su primera muestra (X-Camui-AFrame) contando desde que se
@@ -4143,6 +4192,11 @@ function adapt(fps, span) {
   if (quality !== "auto") { return; }
   var now = performance.now();
   if (now - levelSince < 3000 || span < 2.5) { return; }
+  if (mode === "screen") {
+    // (con la pantalla, los fps dependen de lo que se mueva: se mira solo lo que tarda en llegar)
+    var avgS = postMs.length >= 10 ? postMs.reduce(function (a, b) { return a + b; }, 0) / postMs.length : 0;
+    fps = avgS ? Math.min(TARGET_FPS, MAX_INFLIGHT * 1000 / avgS) : TARGET_FPS;
+  }
   if (fps < LOW_FPS && level < LEVELS.length - 1) {
     level += 1; levelSince = now; sentTimes = []; postMs = [];
     return;
@@ -4174,20 +4228,43 @@ function setStatus(txt, cls) {
 
 var encoding = false;
 function sendFrame() {
-  if (encoding || inflight >= MAX_INFLIGHT || !stream || v.videoWidth === 0) { return; }
+  if (encoding || inflight >= MAX_INFLIGHT || !stream) { return; }
+  var src = v, vw = v.videoWidth, vh = v.videoHeight;
+  if (trackReader) {
+    // pantalla, con los fotogramas sacados de la pista: el último que llegó (si no hay ninguno
+    // nuevo, la pantalla está quieta: se repite el anterior, como mucho una vez por segundo)
+    if (!newFrame) {
+      if (lastBlob && performance.now() - lastSentAt >= 1000) { postBlob(lastBlob, 0, 0, lastBlob.w, lastBlob.h); }
+      return;
+    }
+    src = newFrame;
+    vw = newFrame.displayWidth;
+    vh = newFrame.displayHeight;
+  }
+  if (!vw) { return; }
   encoding = true;
   var t0 = performance.now();
-  var vw = v.videoWidth, vh = v.videoHeight, k = Math.min(1, longSide() / Math.max(vw, vh));
+  var k = Math.min(1, longSide() / Math.max(vw, vh));
   canvas.width = Math.max(2, Math.round(vw * k / 2) * 2);
   canvas.height = Math.max(2, Math.round(vh * k / 2) * 2);
-  ctx2d.drawImage(v, 0, 0, canvas.width, canvas.height);
+  ctx2d.drawImage(src, 0, 0, canvas.width, canvas.height);
+  if (src !== v) { src.close(); newFrame = null; }
   var w = canvas.width, h = canvas.height;
   canvas.toBlob(function (blob) {
     encoding = false;
     if (!blob) { return; }
+    blob.w = w; blob.h = h;
+    lastBlob = blob;
+    postBlob(blob, t0, performance.now(), w, h);
+  }, "image/jpeg", __PHONECAM_JPEG_QUALITY__);
+}
+
+function postBlob(blob, t0, tEnc, w, h) {
     inflight += 1;
+    lastSentAt = performance.now();
     seq += 1;
     var t1 = performance.now();
+    if (!t0) { t0 = t1; }
     var hdr = {"X-Camui-Stats": lastStats, "X-Camui-Seq": String(seq)};
     fetch("/cam/ingest/" + sid, {method: "POST", body: blob, headers: hdr})
       .then(function (r) {
@@ -4204,9 +4281,11 @@ function sendFrame() {
         var span = sentTimes.length > 1 ? (now - sentTimes[0]) / 1000 : 0;
         var fps = span > 0.8 ? (sentTimes.length - 1) / span : 0;
         adapt(fps, span);
-        var txt = "Enviando a " + pcName + (fps ? " · " + Math.round(fps) + " fps" : "") +
+        var txt = (mode === "screen" ? "Compartiendo la pantalla con " : "Enviando a ") + pcName +
+                  (fps && mode !== "screen" ? " · " + Math.round(fps) + " fps" : "") +
                   " · " + qualityLabel() + micLabel();
-        if (fps && fps < __PHONECAM_SLOW_FPS__ && span > 2) {
+        // (una pantalla quieta da pocos fotogramas: ahí, pocos fps no son culpa de la wifi)
+        if (fps && fps < __PHONECAM_SLOW_FPS__ && span > 2 && mode !== "screen") {
           setStatus("⚠️ " + txt + " — la wifi no da para más: acércate al router o usa la de 5 GHz",
                     "slow");
         } else {
@@ -4217,13 +4296,61 @@ function sendFrame() {
       .finally(function () {
         inflight -= 1;
         lastStats = "enc=" + Math.round(t1 - t0) + ";post=" + Math.round(performance.now() - t1) +
-                    ";w=" + w + ";h=" + h + ";n=" + MAX_INFLIGHT;
+                    ";w=" + w + ";h=" + h + ";n=" + MAX_INFLIGHT + (mode === "screen" ? ";scr=1" : "");
       });
-  }, "image/jpeg", __PHONECAM_JPEG_QUALITY__);
+}
+
+// el ritmo: con la cámara, un temporizador normal; con la pantalla, uno en un «worker» (la página
+// tapada no lo frena) y los fotogramas, de la pista misma si el navegador sabe (Chrome/Edge)
+function startPump() {
+  stopPump();
+  var gen = tickGen;
+  if (mode === "screen") {
+    var vt = stream && stream.getVideoTracks()[0];
+    if (vt && window.MediaStreamTrackProcessor) {
+      try {
+        trackReader = new MediaStreamTrackProcessor({track: vt}).readable.getReader();
+      } catch (e) { trackReader = null; }
+      if (trackReader) {
+        var rd = trackReader;
+        var pull = function () {
+          rd.read().then(function (r) {
+            if (r.value) {
+              if (gen !== tickGen) { r.value.close(); return; }
+              if (newFrame) { newFrame.close(); }
+              newFrame = r.value;
+              lastFrameAt = performance.now();
+            }
+            if (!r.done && gen === tickGen) { pull(); }
+          }).catch(function () {});
+        };
+        pull();
+      }
+    }
+    if (window.Worker && window.Blob && window.URL) {
+      try {
+        tickWorker = new Worker(URL.createObjectURL(new Blob(
+          ["setInterval(function(){postMessage(0)}," + __PHONECAM_INTERVAL_MS__ + ")"],
+          {type: "application/javascript"})));
+        tickWorker.onmessage = function () { if (gen === tickGen) { sendFrame(); } };
+        return;
+      } catch (e) { tickWorker = null; }
+    }
+  }
+  timer = setInterval(sendFrame, __PHONECAM_INTERVAL_MS__);
+}
+function stopPump() {
+  tickGen += 1;
+  if (timer) { clearInterval(timer); timer = null; }
+  if (tickWorker) { tickWorker.terminate(); tickWorker = null; }
+  if (trackReader) { try { trackReader.cancel(); } catch (e) {} trackReader = null; }
+  if (newFrame) { try { newFrame.close(); } catch (e) {} newFrame = null; }
+  lastBlob = null;
 }
 
 function micLabel() {
-  return aState === "on" ? " · 🎤" : aState === "no" ? " · sin micro" : "";
+  return aState === "on" ? " · 🎤" : aState === "pc" ? " · 🔊 su sonido" :
+         aState === "no" ? (mode === "screen" ? " · sin sonido" : " · sin micro") : "";
 }
 function audioBlock(x) {
   // cada bloque que da el micro (o silencio si ahora mismo no hay micro conectado: así la cuenta
@@ -4323,30 +4450,79 @@ function startCapture() {
     aState = "no";
     return navigator.mediaDevices.getUserMedia({video: vid, audio: false});
   }).then(function (s) {
-    stream = s;
-    v.srcObject = s;
-    if (s.getAudioTracks && s.getAudioTracks().length) {
-      aState = "on";
-      audioAttach(s);
-    }
-    big.style.display = "none";
-    bar.style.display = "flex";
-    setStatus("Conectado — enviando a cam-ui…", "ok");
-    if (timer) { clearInterval(timer); }
-    timer = setInterval(sendFrame, __PHONECAM_INTERVAL_MS__);
-    if (navigator.wakeLock) {
-      navigator.wakeLock.request("screen").then(function (wl) { wakeLock = wl; }).catch(function () {});
-    }
+    mode = "cam";
+    useStream(s, s.getAudioTracks && s.getAudioTracks().length ? "on" : aState);
   }).catch(function (err) {
     setStatus("No se pudo usar la cámara: " + err.message, "err");
   });
 }
 
-function stopCapture() {
-  if (timer) { clearInterval(timer); timer = null; }
+function useStream(s, audio) {
+  stream = s;
+  v.srcObject = s;
+  aState = audio;
+  if (s.getAudioTracks && s.getAudioTracks().length) { audioAttach(s); }
+  big.style.display = "none";
+  bar.style.display = "flex";
+  showButtons();
+  setStatus(mode === "screen" ? "Compartiendo la pantalla con cam-ui…" :
+            "Conectado — enviando a cam-ui…", "ok");
+  startPump();
+  if (navigator.wakeLock) {
+    navigator.wakeLock.request("screen").then(function (wl) { wakeLock = wl; }).catch(function () {});
+  }
+}
+
+function showButtons() {
+  var scr = mode === "screen";
+  document.getElementById("flip").style.display = scr ? "none" : "";
+  document.getElementById("toscreen").style.display = (!scr && canScreen) ? "" : "none";
+  document.getElementById("rescreen").style.display = scr ? "" : "none";
+  document.getElementById("tocam").style.display = scr ? "" : "none";
+}
+
+// la pantalla (o una ventana, o una pestaña) de este ordenador; su sonido si se marca
+// «compartir el audio» en la ventana del navegador, y si no, el del micro
+function startScreen() {
+  var opts = {video: {frameRate: {ideal: TARGET_FPS, max: TARGET_FPS}}, audio: true,
+              systemAudio: "include", surfaceSwitching: "include", selfBrowserSurface: "exclude"};
+  var mic = {echoCancellation: false, noiseSuppression: false, autoGainControl: false};
+  navigator.mediaDevices.getDisplayMedia(opts).then(function (s) {
+    if (s.getAudioTracks().length || !aWant || !actx) {
+      return {s: s, audio: s.getAudioTracks().length ? "pc" : "no"};
+    }
+    return navigator.mediaDevices.getUserMedia({audio: mic}).then(function (m) {
+      m.getAudioTracks().forEach(function (t) { s.addTrack(t); });
+      return {s: s, audio: "on"};
+    }).catch(function () { return {s: s, audio: "no"}; });
+  }).then(function (r) {
+    if (stream) { stopTracks(); }
+    mode = "screen";
+    var vt = r.s.getVideoTracks()[0];
+    if (vt) {
+      // «Dejar de compartir» del navegador
+      vt.addEventListener("ended", function () { if (stream === r.s) { stopCapture(); } });
+    }
+    useStream(r.s, r.audio);
+  }).catch(function (err) {
+    if (err && err.name === "NotAllowedError") {
+      setStatus(stream ? "Se sigue con lo de antes." : "No se compartió la pantalla.", stream ? "ok" : "err");
+    } else {
+      setStatus("No se pudo compartir la pantalla: " + ((err && err.message) || err), "err");
+    }
+  });
+}
+
+function stopTracks() {
+  stopPump();
   aOn = false; aPend = []; aPendN = 0;
   if (asrc) { try { asrc.disconnect(); } catch (e) {} asrc = null; }
   if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+}
+
+function stopCapture() {
+  stopTracks();
+  mode = "cam";
   if (wakeLock) { wakeLock.release().catch(function () {}); wakeLock = null; }
   v.srcObject = null;
   big.style.display = "block";
@@ -4359,6 +4535,19 @@ document.getElementById("start").onclick = function () {
     setStatus("Este navegador no deja usar la cámara aquí.", "err");
     return;
   }
+  if (aWant) { audioInit(); }
+  startCapture();
+};
+if (canScreen) {
+  document.getElementById("scrwrap").style.display = "block";
+}
+document.getElementById("screen").onclick = document.getElementById("toscreen").onclick =
+    document.getElementById("rescreen").onclick = function () {
+  if (aWant) { audioInit(); }
+  startScreen();          // (en el mismo toque: si no, el navegador no deja)
+};
+document.getElementById("tocam").onclick = function () {
+  stopTracks();
   if (aWant) { audioInit(); }
   startCapture();
 };
@@ -4385,7 +4574,7 @@ Array.prototype.forEach.call(document.querySelectorAll("button.view"), function 
 });
 document.getElementById("flip").onclick = function () {
   facing = (facing === "environment") ? "user" : "environment";
-  if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); startCapture(); }
+  if (stream) { stopTracks(); startCapture(); }
 };
 document.addEventListener("visibilitychange", function () {
   if (document.visibilityState === "visible" && stream && !wakeLock && navigator.wakeLock) {
@@ -4603,6 +4792,15 @@ __JSQR_JS_PLACEHOLDER__
       })
       .catch(function () { startCamera(); });
     });
+  } else if (navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) {
+    // un ordenador (pack 63: para compartir su pantalla): lo normal es que no tenga cámara a mano
+    // para leer el QR de la pantalla del otro PC -- de primeras, la contraseña; con su cámara,
+    // también se puede leer el QR («Leer el QR con la cámara»)
+    setStatus("En un ordenador: entra con la contraseña de este cam-ui (o lee el QR con la cámara).");
+    document.getElementById("retrybtn").textContent = "📷 Leer el QR con la cámara";
+    retry.style.display = "block";
+    retry.style.top = "72%";
+    pwbtn.onclick();
   } else {
     startCamera();   // primera vez: se pide directamente al cargar, sin tocar nada antes
   }
@@ -4633,6 +4831,11 @@ function camuiDeviceLabel(cb) {
     done(fromUa);
     return;
   }
+  // un ordenador (para compartir su pantalla, pack 63)
+  if (/CrOS/.test(ua)) { cb("Chromebook"); return; }
+  if (/Windows/.test(ua)) { cb("PC Windows"); return; }
+  if (/Macintosh/.test(ua)) { cb("Mac"); return; }
+  if (/Linux|X11/.test(ua)) { cb("PC Linux"); return; }
   cb("");
 }
 """
@@ -4679,7 +4882,17 @@ def _phonecam_device_label(ua, hint=""):
         return "Android · " + m.group(1).strip()[:30]
     if "Android" in ua:
         return "Android"
+    for key, nm in (("CrOS", "Chromebook"), ("Windows", "PC Windows"), ("Macintosh", "Mac"),
+                    ("Linux", "PC Linux"), ("X11", "PC Linux")):
+        if key in ua:
+            return nm
     return "Móvil"
+
+
+def _phone_icon(name):
+    """«💻» si lo que se conecta por la página de «Cámara del móvil» es un ordenador (pack 63:
+    para compartir su pantalla; ver _phonecam_device_label), «📱» si no."""
+    return "💻" if re.match(r"^(PC\b|Mac\b|Chromebook)", name or "") else "📱"
 
 
 def _phonecam_pc_name():
@@ -7095,12 +7308,24 @@ class _HubSource:
             self.hub._event("down", self, err)
 
     # -- proceso de ffmpeg (cámaras DirectShow y de red que no son otro cam-ui) --
-    def _run_ffmpeg_once(self, in_args, retry=0):
+    def _run_ffmpeg_once(self, in_args, retry=0, audio=False):
         """Un ffmpeg que solo lee esta cámara y la pasa tal cual (yuv420p, a su tamaño real) por su
-        salida estándar en formato y4m. (True si llegó a dar algún fotograma, últimos errores)."""
+        salida estándar en formato y4m. (True si llegó a dar algún fotograma, últimos errores).
+        audio (pack 63, solo cámaras de red): además, su sonido -- por la MISMA conexión (una
+        cámara que solo admite un cliente no lo cortaría; una emisión recibida solo llega una
+        vez) -- a un socket de aquí, y de ahí a self.afeed (AudioFeed: su propia pista)."""
+        als, aout = None, []
+        if audio:
+            als = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            als.bind(("127.0.0.1", 0))
+            als.listen(1)
+            als.settimeout(0.5)
+            aout = ["-map", "0:a:0", "-vn", "-ac", "2", "-ar", str(PHONE_AUDIO_RATE),
+                    "-flush_packets", "1", "-f", "s16le",
+                    "tcp://127.0.0.1:{0}".format(als.getsockname()[1])]
         cmd = ([self.hub.ffmpeg(), "-hide_banner", "-nostats", "-loglevel", "info"] + list(in_args) +
                ["-map", "0:v:0", "-an", "-sn", "-fps_mode", "passthrough", "-pix_fmt", HUB_PIX,
-                "-f", "yuv4mpegpipe", "pipe:1"])
+                "-f", "yuv4mpegpipe", "pipe:1"] + aout)
         (log.debug if retry else log.info)("concentrador «%s»: %s", self.label,
                                            subprocess.list2cmdline(cmd))
         errs = deque(maxlen=40)
@@ -7118,10 +7343,13 @@ class _HubSource:
                     s = raw.decode("utf-8", "ignore").rstrip()
                     if s:
                         errs.append(s)
+                        self._ffmpeg_said(s, audio)
             except Exception:
                 pass
         te = threading.Thread(target=drain, daemon=True)
         te.start()
+        if als is not None:
+            threading.Thread(target=self._audio_in, args=(als, p), daemon=True).start()
         got = False
         try:
             hdr = _read_line(p.stdout, 512)
@@ -7144,6 +7372,54 @@ class _HubSource:
             self._stop_proc()
             te.join(1.0)
         return got, "\n".join(errs)
+
+    def _ffmpeg_said(self, line, audio):
+        """(cada línea que dice el ffmpeg de esta cámara) Para las de red, ver _NetSource."""
+
+    def _audio_in(self, als, p):
+        """El sonido que saca el ffmpeg de esta cámara (s16le estéreo a PHONE_AUDIO_RATE), a
+        self.afeed, puesto en la hora de este PC por cuándo llega (AudioFeed)."""
+        conn = None
+        try:
+            while conn is None and p.poll() is None and not self.closed.is_set():
+                try:
+                    conn, _a = als.accept()
+                except socket.timeout:
+                    continue
+            if conn is None:
+                return
+            conn.settimeout(1.0)
+            f = getattr(self, "afeed", None) or AudioFeed()
+            self.afeed = f
+            blk = PHONE_AUDIO_RATE // 50 * 4          # 20 ms, estéreo, 16 bits
+            frame, buf, told = 0, b"", False
+            while not self.closed.is_set():
+                try:
+                    b = conn.recv(blk - len(buf))
+                except socket.timeout:
+                    if p.poll() is not None:
+                        break
+                    continue
+                if not b:
+                    break
+                buf += b
+                if len(buf) < blk:
+                    continue
+                if not told:
+                    told = True
+                    log.info("concentrador «%s»: llega también su sonido", self.label)
+                f.push(buf, PHONE_AUDIO_RATE, frame, time.time(), ch=2)
+                frame += blk // 4
+                buf = b""
+        except OSError:
+            pass
+        finally:
+            for x in (conn, als):
+                if x is not None:
+                    try:
+                        x.close()
+                    except OSError:
+                        pass
 
     def _stop_proc(self):
         p, self.proc = self.proc, None
@@ -7212,6 +7488,62 @@ class _DshowSource(_HubSource):
             n += 1
 
 
+class _Dechunk:
+    """El cuerpo de una respuesta HTTP/1.1 «Transfer-Encoding: chunked» leído como si no lo
+    fuera (readline/read), para el lector de MJPEG de _NetSource, que lee del socket a pelo. Sin
+    esto, los trozos de cada fotograma llevaban metidas en medio las líneas con el tamaño de cada
+    trozo y no salía ningún JPEG legible (ScreenStream, la pantalla de Android, manda así)."""
+
+    def __init__(self, fp):
+        self.fp, self.buf, self.left, self.eof = fp, bytearray(), 0, False
+
+    def _fill(self):
+        if self.eof:
+            return False
+        if self.left == 0:
+            line = self.fp.readline(1024)
+            try:
+                n = int(line.split(b";")[0].strip(), 16)
+            except ValueError:
+                n = 0
+            if n <= 0:
+                self.eof = True
+                return False
+            self.left = n
+        data = self.fp.read(min(self.left, 1 << 16))
+        if not data:
+            self.eof = True
+            return False
+        self.left -= len(data)
+        if self.left == 0:
+            self.fp.read(2)                 # el \r\n que cierra el trozo
+        self.buf += data
+        return True
+
+    def readline(self, limit=-1):
+        while True:
+            i = self.buf.find(b"\n")
+            if i >= 0 and (limit < 0 or i < limit):
+                n = i + 1
+                break
+            if limit >= 0 and len(self.buf) >= limit:
+                n = limit
+                break
+            if not self._fill():
+                n = len(self.buf)
+                break
+        out = bytes(self.buf[:n])
+        del self.buf[:n]
+        return out
+
+    def read(self, n):
+        while len(self.buf) < n and self._fill():
+            pass
+        out = bytes(self.buf[:n])
+        del self.buf[:n]
+        return out
+
+
 class _NetSource(_HubSource):
     """Cámara de red. Si es otro cam-ui (contesta a CHAIN_CLOCK_PATH), se lee su MJPEG aquí mismo
     con la hora de captura de cada fotograma (X-Camui-T menos X-Camui-Lag, pasada al reloj de este
@@ -7231,6 +7563,11 @@ class _NetSource(_HubSource):
         self.afeed = None             # su sonido (pack 61), si es otro cam-ui y manda
         self._aproc = None
         self._aconn = None
+        self._path = None             # (pack 63) dónde está de verdad su MJPEG, si se adivinó
+        self._guessed = False
+        self.has_audio = False        # (pack 63) ffmpeg dijo que trae sonido
+        self.no_audio = False         # ... o que no (pidiéndolo)
+        self._for_audio = False       # se paró para volver a abrirla con su sonido
 
     def close(self):
         _HubSource.close(self)
@@ -7355,12 +7692,29 @@ class _NetSource(_HubSource):
             else:
                 self.reader = "ffmpeg"
                 self.decided.set()
-                got, err = self._run_ffmpeg_once(self.hub.input_fn("video", self.spec, None), n)
+                # (pack 63) con su sonido, si lo tiene (se ve al abrirla; una emisión recibida,
+                # de primeras sí: Larix Screencaster lo manda) y hace falta (ver CamHub.net_audio)
+                want = bool(getattr(self.hub, "net_audio", False)) and not self.no_audio and \
+                    (self.has_audio or _is_listen_spec(self.spec))
+                self._for_audio = False
+                got, err = self._run_ffmpeg_once(self.hub.input_fn("video", self.spec, None), n,
+                                                 audio=want)
+                if self._for_audio and not self.closed.is_set():
+                    continue                      # tiene sonido: otra vez, ya con él
+                if want and self.no_audio and not self.closed.is_set():
+                    log.info("concentrador «%s»: no trae sonido; solo la imagen", self.label)
+                    continue
             if self.closed.is_set():
                 return
             if got:
                 n = 0
             self.went_down(err)
+            if _is_listen_spec(self.spec):
+                # una emisión recibida: a esperar la siguiente enseguida (el emisor reintenta
+                # solo; mientras no se escucha, se le rechazaría)
+                if self.closed.wait(0.3):
+                    return
+                continue
             if self._retry_wait(n):
                 return
             n += 1
@@ -7374,7 +7728,7 @@ class _NetSource(_HubSource):
         Devuelve (llegó algún fotograma, error, mejor con ffmpeg): lo último si la respuesta no
         es un multipart de JPEG, pide otra autenticación, o no sale ningún JPEG legible."""
         u = urllib.parse.urlsplit(self.spec.strip())
-        path = (u.path or "/") + ("?" + u.query if u.query else "")
+        path = self._path or ((u.path or "/") + ("?" + u.query if u.query else ""))
         hdrs = {"User-Agent": "cam-ui", "Accept": "*/*"}
         if u.username is not None:
             cred = "{0}:{1}".format(urllib.parse.unquote(u.username),
@@ -7396,11 +7750,23 @@ class _NetSource(_HubSource):
                 return False, "HTTP {0}".format(resp.status), resp.status in (401, 403)
             m = re.search(r'boundary="?([^";,\s]+)"?', ctype, re.I)
             if "multipart" not in ctype.lower() or not m:
+                # (pack 63) solo la dirección de la página de la app (http://IP:8080): se busca
+                # dónde está la imagen (ScreenStream, IP Webcam, mjpg-streamer...)
+                if "html" in ctype.lower() and not self._guessed and (u.path or "/") == "/" and \
+                        not u.query:
+                    self._guessed = True
+                    alt = self._guess_mjpeg_path(u, hdrs)
+                    if alt:
+                        self._path = alt
+                        log.info("concentrador «%s»: su imagen está en %s", self.label, alt)
+                        return False, "probando {0}".format(alt), False
                 return False, "Content-Type: {0}".format(ctype[:60] or "-"), True
             bnd = m.group(1).encode("latin-1")
             if bnd.startswith(b"--"):
                 bnd = bnd[2:]
             fp = resp.fp
+            if getattr(resp, "chunked", False):
+                fp = _Dechunk(fp)
             at_part = False                 # ya se leyó la línea del separador de esta parte
             while not self.closed.is_set():
                 if not at_part:
@@ -7461,6 +7827,43 @@ class _NetSource(_HubSource):
                     c.close()
                 except Exception:
                     pass
+
+    def _ffmpeg_said(self, line, audio):
+        if re.search(r"Stream #0:\d+.*: Audio:", line):
+            if not self.has_audio:
+                self.has_audio = True
+                if not audio and getattr(self.hub, "net_audio", False) and not self.no_audio:
+                    # se abrió sin pedir su sonido: se vuelve a abrir, ya con él (una sola vez)
+                    self._for_audio = True
+                    threading.Thread(target=self._stop_proc, daemon=True).start()
+        elif audio and ("matches no streams" in line or "does not contain any stream" in line):
+            self.no_audio = True
+
+    def _guess_mjpeg_path(self, u, hdrs):
+        """La primera de MJPEG_GUESS_PATHS que contesta con un multipart (o None)."""
+        for path in MJPEG_GUESS_PATHS:
+            if self.closed.is_set():
+                return None
+            c = None
+            try:
+                if u.scheme.lower() == "https":
+                    c = http.client.HTTPSConnection(u.hostname, u.port or 443, timeout=2.0,
+                                                    context=ssl._create_unverified_context())
+                else:
+                    c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=2.0)
+                c.request("GET", path, headers=hdrs)
+                r = c.getresponse()
+                if r.status == 200 and "multipart" in (r.getheader("Content-Type") or "").lower():
+                    return path
+            except Exception:
+                pass
+            finally:
+                if c is not None:
+                    try:
+                        c.close()
+                    except Exception:
+                        pass
+        return None
 
     def _clock_loop(self, alive):
         while alive.is_set() and not self.closed.is_set():
@@ -11813,7 +12216,9 @@ class CamApp:
                        "del móvil -- en cuanto lo lea, se añade solo al mosaico, sin tocar nada más "
                        "aquí. La primera vez el navegador avisará de que la conexión «no es privada» "
                        "-- es normal (es tu propio cam-ui, no un sitio de verdad), toca «Avanzado» y "
-                       "«Continuar». De momento solo vídeo, sin el sonido del móvil. Tener que ver el "
+                       "«Continuar». El sonido de su micro va en su propia pista. Desde un "
+                       "ordenador (Chrome, Edge, Firefox, Safari), en esa misma página se puede "
+                       "compartir su pantalla: entra con la contraseña de más abajo. Tener que ver el "
                        "QR en la pantalla del PC es lo que de verdad protege esto: nadie en la wifi "
                        "puede añadirse sin estar delante del ordenador (salvo con la contraseña de "
                        "más abajo, si pones una). Sin ningún móvil conectado no "
@@ -12024,8 +12429,50 @@ class CamApp:
         url_var = tk.StringVar(value=cur["spec"] if cur else "")
         e_url = ttk.Entry(frm, textvariable=url_var, width=38)
         e_url.grid(row=1, column=1)
+        # (pack 63) «Recibir una emisión»: la pantalla de un iPhone/iPad (Larix Screencaster),
+        # OBS... que emiten hacia este PC (ver _is_listen_spec)
+        push = ttk.Frame(frm)
+        push.grid(row=5, column=0, columnspan=2, sticky="we", pady=(4, 0))
+
+        def listen_url():
+            used = set()
+            for lab, d in self.net_cams.items():
+                if lab != editing and _is_listen_spec(d.get("spec")):
+                    used.add(urllib.parse.urlsplit(d["spec"]).port or RTMP_LISTEN_PORT)
+            port = RTMP_LISTEN_PORT
+            while port in used:
+                port += 1
+            slug = re.sub(r"[^a-z0-9]+", "", (name_var.get() or "").lower()) or "cam"
+            return "rtmp://0.0.0.0:{0}/live/{1}".format(port, slug[:24])
+
+        def want_push():
+            if name_var.get().strip() in ("", "Móvil"):
+                name_var.set("iPhone")
+            url_var.set(listen_url())
+        ttk.Button(push, text="📡 Recibir una emisión (iPhone/iPad, OBS…)",
+                   command=want_push).pack(anchor="w")
+        push_info = ttk.Label(push, style="Muted.TLabel", wraplength=380, justify="left", text="")
+        push_info.pack(anchor="w", pady=(4, 0))
+
+        def show_push(*_a):
+            u = url_var.get().strip()
+            if not _is_listen_spec(u):
+                push_info.config(text="")
+                return
+            hosts = _local_ips() or ["(la IP de este PC)"]
+            push_info.config(text=(
+                "cam-ui esperará la emisión. En el iPhone/iPad, con la app «Larix Screencaster» "
+                "(gratis; en el plan gratuito corta a los 5 minutos), o en OBS, emite a:\n" +
+                "\n".join("   " + listen_push_url(u, h) for h in hosts[:3]) +
+                "\n(Windows puede preguntar si deja a ffmpeg usar la red: en redes privadas, sí.) "
+                "Para la sincronía, abre la claqueta en ese aparato."))
+        url_var.trace_add("write", show_push)
+        show_push()
         ttk.Label(frm, style="Muted.TLabel", wraplength=380, justify="left",
-                  text="La dirección que da la app del móvil (p. ej. «IP Webcam» en Android): algo "
+                  text="La pantalla de un Android: con la app «ScreenStream» (modo MJPEG), basta su "
+                       "dirección, p. ej. http://192.168.1.50:8080 (en modo RTSP, también con su "
+                       "sonido: rtsp://192.168.1.50:8554/screen). "
+                       "La dirección que da la app del móvil (p. ej. «IP Webcam» en Android): algo "
                        "como http://192.168.1.50:8080/video, o por rtsp "
                        "rtsp://192.168.1.50:8080/h264_ulaw.sdp. También vale la dirección de la "
                        "«salida en red» de otro PC con cam-ui -- la URL completa, terminada en "
@@ -12041,15 +12488,24 @@ class CamApp:
         err = ttk.Label(frm, text="", foreground="#ff6b6b", background=BG)
         err.grid(row=3, column=0, columnspan=2, sticky="w")
         bar = ttk.Frame(frm)
-        bar.grid(row=4, column=0, columnspan=2, sticky="e", pady=(8, 0))
+        bar.grid(row=6, column=0, columnspan=2, sticky="e", pady=(8, 0))
+        self._net_dlg = dict(top=top, name=name_var, url=url_var, push_info=push_info, err=err)
 
         def ok():
             name = name_var.get().strip() or "Móvil"
             url = url_var.get().strip()
             if not _is_net_spec(url):
-                err.config(text="La URL debe empezar por http://, https:// o rtsp://")
+                err.config(text="La URL debe empezar por http://, https://, rtsp://, rtmp:// o srt://")
                 return
-            label = base = "🌐 " + name
+            if _is_listen_spec(url):
+                port = urllib.parse.urlsplit(url).port or RTMP_LISTEN_PORT
+                for lab, d in self.net_cams.items():
+                    if lab != editing and _is_listen_spec(d.get("spec")) and \
+                            (urllib.parse.urlsplit(d["spec"]).port or RTMP_LISTEN_PORT) == port:
+                        err.config(text="Ya hay otra emisión esperando en el puerto {0}: usa otro."
+                                   .format(port))
+                        return
+            label = base = ("📡 " if _is_listen_spec(url) else "🌐 ") + name
             n = 2
             while label in self.vdev and not self.vdev[label].get("net"):
                 label = "{0} #{1}".format(base, n)
@@ -14034,6 +14490,13 @@ class CamApp:
         for i, c in enumerate(cams):
             if c.get("_offline") or not _is_net_spec(c.get("spec")):
                 continue
+            if _is_listen_spec(c.get("spec")):
+                # (una emisión recibida, pack 63: con el motor de siempre, ffmpeg entero se
+                # quedaría esperándola; solo con el motor nuevo)
+                c["_offline"] = True
+                log.info("«%s»: las emisiones recibidas solo van con el motor nuevo",
+                         labels[i] if i < len(labels) else "?")
+                continue
             key = str(i)
             jobs.append((key, "video", c["spec"], c.get("mode")))
             idx_by_key[key] = i
@@ -15094,7 +15557,7 @@ class CamApp:
                 self.vdevs = [d for d in self.vdevs if d.get("label") != label] + [cam]
                 self.vdev[label] = cam
         else:
-            label = base = "📱 " + name
+            label = base = _phone_icon(name) + " " + name
             n = 2
             while label in self.vdev:
                 label = "{0} #{1}".format(base, n)
@@ -15232,7 +15695,7 @@ class CamApp:
                 cands.append(lab)
         if not cands:
             return None
-        plain = "📱 " + root_name
+        plain = _phone_icon(root_name) + " " + root_name
         return plain if plain in cands else cands[0]
 
     # ------------------------------------------------------------ grabación

@@ -80,7 +80,22 @@ Descarga `cam-ui-instalar.cmd` desde la página del proyecto y ábrelo: no neces
   perder el encuadre ni el color. Si se desconecta (o cualquier otra cámara tarda demasiado en
   responder), no se cae todo el mosaico: queda un aviso «Sin señal: nombre» en su sitio, el resto
   sigue grabando, y se reconecta sola cuando vuelve (con el motor de siempre, se vuelve a probar
-  cada pocos segundos y entra en cuanto responde; si se está grabando, al parar).
+  cada pocos segundos y entra en cuanto responde; si se está grabando, al parar). Si la cámara de
+  red trae sonido (rtsp, una emisión...), se graba también en su propia pista.
+- Compartir pantallas (pack 63), cada una como una cámara más, sincronizable con la claqueta
+  (abriéndola en esa pantalla):
+  - **Un ordenador** (Windows, Mac, Linux; Chrome, Edge, Firefox o Safari): en la misma página de
+    «Cámara del móvil» (entrando con la contraseña), botón «🖥️ Compartir la pantalla» — la
+    pantalla entera, una ventana o una pestaña, con su sonido si se marca «compartir el audio» (si
+    no, el del micro). Sigue mandando aunque esa página quede tapada.
+  - **Android**: los navegadores de los móviles no dejan compartir la pantalla; con la app
+    ScreenStream (gratis, código abierto) en modo MJPEG basta añadir como cámara de red la
+    dirección que enseña (`http://IP:8080`; cam-ui encuentra la imagen sola), o en modo RTSP
+    `rtsp://IP:8554/screen`, también con su sonido.
+  - **iPhone/iPad**: con la app Larix Screencaster (gratis; el plan gratuito corta a los 5
+    minutos) u OBS: en «Añadir cámara de red», «📡 Recibir una emisión» prepara la dirección que
+    hay que poner en la app (`rtmp://IP-de-este-PC:1935/live/iphone`) y cam-ui la espera; con su
+    sonido. Solo con el motor nuevo.
 - Cámara del móvil, sin instalar nada y siempre activa (no hay que encenderla a mano): pestaña
   Ajustes → «Cámara del móvil» muestra, ya listas, todas las direcciones fijas `/movil` de este
   equipo, sin número de puerto si el 443 está libre (p. ej. `https://192.168.1.129/movil` o

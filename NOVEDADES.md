@@ -1,5 +1,23 @@
 # Novedades de cam-ui
 
+## pack 63 — 2026.12.18
+- **Compartir la pantalla de un ordenador**, como una cámara más del mosaico. En la misma página que
+  usa el móvil para su cámara, desde Chrome, Edge, Firefox o Safari de un ordenador (Windows, Mac,
+  Linux) sale «🖥️ Compartir la pantalla»: la pantalla entera, una ventana o una pestaña. Su sonido
+  (si se marca «compartir el audio») o el del micro va en su propia pista. Sigue mandando aunque
+  esa página quede tapada por lo que se está enseñando. En un ordenador, la página de entrada pide
+  de primeras la contraseña (no tiene a mano el QR, que está en la pantalla del otro PC). En el
+  mosaico sale con «💻» y su nombre («PC Windows», «Mac»…).
+- **La pantalla de un Android**: los navegadores de los móviles aún no dejan compartirla; con la app
+  gratuita ScreenStream basta añadir como cámara de red la dirección que enseña (http://IP:8080):
+  cam-ui encuentra la imagen sola. Antes, aunque se diera la dirección buena, no salía ni un
+  fotograma (la manda «troceada» y no se sabía leer). En modo RTSP, también con su sonido.
+- **La pantalla de un iPhone/iPad** (u OBS, o cualquier emisor RTMP): en «Añadir cámara de red»,
+  «📡 Recibir una emisión» prepara la dirección que hay que poner en la app Larix Screencaster
+  (gratis; el plan gratuito corta a los 5 minutos) y cam-ui la espera; con su sonido en su pista.
+- Las cámaras de red que traen sonido (rtsp, emisiones…) lo graban también en su propia pista.
+- Todas se sincronizan con la claqueta como las demás: ábrela en esa pantalla.
+
 ## pack 62 — 2026.12.16
 - **Arreglado: con un ffmpeg reciente, la vista previa no arrancaba** («Error al iniciar la vista
   previa: Option thread_queue_size ... cannot be applied to input url tcp://127.0.0.1:...»). Los
