@@ -18,7 +18,9 @@ y micro de mentira de Chromium (el micro «oye» un tono de 1 kHz).
 8) el nombre que se le pone: «PC Windows», «Mac», «PC Linux», «Chromebook»; y en el mosaico, «💻»;
 9) desde «/add» en un ordenador: de primeras, la contraseña (sin pedir la cámara para leer un QR
    que está en la pantalla de otro PC); con ella, a la página de la cámara, y de ahí a compartir la
-   pantalla, con el nombre del ordenador."""
+   pantalla, con el nombre del ordenador;
+10) un navegador que no admite pedir el sonido de la pantalla (falla con TypeError): se comparte
+   sin él, con el del micro."""
 import io
 import os
 import sys
@@ -63,6 +65,15 @@ const { chromium } = require('playwright');
       const md = MediaDevices.prototype, real = md.getDisplayMedia;
       md.getDisplayMedia = function (c) {
         return real.call(this, c).then(s => { s.getAudioTracks().forEach(t => { s.removeTrack(t); t.stop(); }); return s; });
+      };
+    });
+  }
+  if (mode === 'noaudioopt') {       // no admite «audio» al pedir la pantalla
+    await page.addInitScript(() => {
+      const md = MediaDevices.prototype, real = md.getDisplayMedia;
+      md.getDisplayMedia = function (c) {
+        if (c && c.audio) { return Promise.reject(new TypeError('audio not supported')); }
+        return real.call(this, c);
       };
     });
   }
@@ -267,6 +278,11 @@ try:
     sp = np.abs(np.fft.rfft(y * np.hanning(len(y))))
     hz = np.argmax(sp) * 48000.0 / len(y)
     assert abs(hz - 1000) < 5 and np.abs(y).max() > 0.3, (hz, np.abs(y).max())
+    sid10, out10, m10, seen10 = run("noaudioopt")
+    assert "Compartiendo la pantalla" in out10["status"] and "🎤" in out10["status"], out10
+    assert new_frames(seen10, m10["start"] + 1.0, m10["tapada"]) >= 20
+    print("10) un navegador que no admite pedir el sonido de la pantalla: se comparte sin él, con el "
+          "micro («{0}») OK".format(out10["status"]))
     print("4) sin «compartir el audio», va el micro: «{0}», tono de {1:.0f} Hz OK".format(
         out["status"], hz))
 

@@ -4157,6 +4157,7 @@ var mode = "cam";
 var canScreen = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 var tickWorker = null, tickGen = 0, trackReader = null, newFrame = null;
 var lastBlob = null, lastSentAt = 0, lastFrameAt = 0;
+var scrAudio = true;   // pedir su sonido (algún navegador no lo admite y falla: entonces sin él)
 var lastStats = "";   // lo que tardó el fotograma anterior: va en X-Camui-Stats (solo diagnóstico)
 // ---- el sonido del micro (pack 61): va aparte, a /cam/audio/<sid>, a trozos de ~0,15 s en
 // PCM de 16 bits, numerados por su primera muestra (X-Camui-AFrame) contando desde que se
@@ -4484,10 +4485,23 @@ function showButtons() {
 // la pantalla (o una ventana, o una pestaña) de este ordenador; su sonido si se marca
 // «compartir el audio» en la ventana del navegador, y si no, el del micro
 function startScreen() {
-  var opts = {video: {frameRate: {ideal: TARGET_FPS, max: TARGET_FPS}}, audio: true,
+  var opts = {video: {frameRate: {ideal: TARGET_FPS, max: TARGET_FPS}}, audio: scrAudio,
               systemAudio: "include", surfaceSwitching: "include", selfBrowserSurface: "exclude"};
   var mic = {echoCancellation: false, noiseSuppression: false, autoGainControl: false};
-  navigator.mediaDevices.getDisplayMedia(opts).then(function (s) {
+  navigator.mediaDevices.getDisplayMedia(opts).catch(function (err) {
+    if (!scrAudio || !err || (err.name !== "TypeError" && err.name !== "NotSupportedError")) {
+      throw err;
+    }
+    // este navegador no admite pedir el sonido de la pantalla: sin él (el del micro, si hay)
+    scrAudio = false;
+    opts.audio = false;
+    return navigator.mediaDevices.getDisplayMedia(opts).catch(function (e2) {
+      if (e2 && e2.name === "InvalidAccessError") {
+        throw new Error("toca otra vez «Compartir la pantalla»");
+      }
+      throw e2;
+    });
+  }).then(function (s) {
     if (s.getAudioTracks().length || !aWant || !actx) {
       return {s: s, audio: s.getAudioTracks().length ? "pc" : "no"};
     }
@@ -4496,7 +4510,7 @@ function startScreen() {
       return {s: s, audio: "on"};
     }).catch(function () { return {s: s, audio: "no"}; });
   }).then(function (r) {
-    if (stream) { stopTracks(); }
+    if (stream) { stopTracks(true); }
     mode = "screen";
     var vt = r.s.getVideoTracks()[0];
     if (vt) {
@@ -4513,10 +4527,14 @@ function startScreen() {
   });
 }
 
-function stopTracks() {
+function stopTracks(keepAudio) {
+  // keepAudio: se cambia de cámara (o de cámara a pantalla): el sonido sigue mandándose -- con
+  // silencio mientras llega el nuevo --, para que su cuenta de muestras no dé un salto en cam-ui
   stopPump();
-  aOn = false; aPend = []; aPendN = 0;
-  if (asrc) { try { asrc.disconnect(); } catch (e) {} asrc = null; }
+  if (!keepAudio) {
+    aOn = false; aPend = []; aPendN = 0;
+    if (asrc) { try { asrc.disconnect(); } catch (e) {} asrc = null; }
+  }
   if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
 }
 
@@ -4547,7 +4565,7 @@ document.getElementById("screen").onclick = document.getElementById("toscreen").
   startScreen();          // (en el mismo toque: si no, el navegador no deja)
 };
 document.getElementById("tocam").onclick = function () {
-  stopTracks();
+  stopTracks(true);
   if (aWant) { audioInit(); }
   startCapture();
 };
@@ -4574,7 +4592,7 @@ Array.prototype.forEach.call(document.querySelectorAll("button.view"), function 
 });
 document.getElementById("flip").onclick = function () {
   facing = (facing === "environment") ? "user" : "environment";
-  if (stream) { stopTracks(); startCapture(); }
+  if (stream) { stopTracks(true); startCapture(); }
 };
 document.addEventListener("visibilitychange", function () {
   if (document.visibilityState === "visible" && stream && !wakeLock && navigator.wakeLock) {
