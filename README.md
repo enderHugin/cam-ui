@@ -82,8 +82,12 @@ Descarga `cam-ui-instalar.cmd` desde la página del proyecto y ábrelo: no neces
   sigue grabando, y se reconecta sola cuando vuelve (con el motor de siempre, se vuelve a probar
   cada pocos segundos y entra en cuanto responde; si se está grabando, al parar). Si la cámara de
   red trae sonido (rtsp, una emisión...), se graba también en su propia pista.
+- Menú de arriba (pack 64): Archivo · Ver · Cámaras · Audio · Salida · Herramientas · Ayuda (Alt +
+  la letra subrayada). «Cámaras → Añadir» junta todas las formas de meter algo en el mosaico.
 - Compartir pantallas (pack 63), cada una como una cámara más, sincronizable con la claqueta
   (abriéndola en esa pantalla):
+  - **La de este PC** (pack 64): «🖥 Pantalla de este PC» en la lista de cámaras (una por monitor
+    si hay varios), o «Cámaras → Añadir → Pantalla de este PC».
   - **Un ordenador** (Windows, Mac, Linux; Chrome, Edge, Firefox o Safari): en la misma página de
     «Cámara del móvil» (entrando con la contraseña), botón «🖥️ Compartir la pantalla» — la
     pantalla entera, una ventana o una pestaña, con su sonido si se marca «compartir el audio» (si

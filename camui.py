@@ -84,8 +84,8 @@ CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
-APP_VERSION = "2026.12.18"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 63                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_VERSION = "2026.12.20"            # ha de coincidir con el archivo VERSION del repositorio
+APP_PACK = 64                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -1080,6 +1080,92 @@ def _offline_lavfi(w, h, fps, label):
                w, h, fps, font, text, fs))
 
 
+# ---- La pantalla de este PC como una cámara más (pack 64) ----
+# «pantalla:N» es el monitor N (0, 1...): en Windows con ddagrab (ffmpeg 6 o más nuevo: copia lo
+# que hay en la tarjeta gráfica, sin cargar el PC); sin él, gdigrab, todo el escritorio junto
+# («pantalla:»). En Linux, x11grab (lo que usan las pruebas, con SCREEN_CAPTURE = True).
+SCREEN_CAPTURE = sys.platform == "win32"
+SCREEN_FPS = 30
+SCREEN_SPEC = "pantalla:"
+_DDAGRAB = {}
+
+
+def _is_screen_spec(spec):
+    return (spec or "").startswith(SCREEN_SPEC)
+
+
+def _has_ddagrab(ffmpeg=None):
+    """¿Este ffmpeg tiene ddagrab (Windows, ffmpeg 6+)? Se mira una vez."""
+    ff = ffmpeg or FFMPEG
+    if ff not in _DDAGRAB:
+        ok = False
+        if sys.platform == "win32":
+            try:
+                r = subprocess.run([ff, "-hide_banner", "-h", "filter=ddagrab"],
+                                   stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
+                                   creationflags=CREATE_NO_WINDOW)
+                ok = b"Filter ddagrab" in r.stdout
+            except Exception:
+                ok = False
+        _DDAGRAB[ff] = ok
+    return _DDAGRAB[ff]
+
+
+def _win_monitors():
+    """[(x, y, ancho, alto)] de cada monitor (Windows), o []."""
+    if sys.platform != "win32":
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+        out = []
+        proc = ctypes.WINFUNCTYPE(ctypes.c_int, wintypes.HMONITOR, wintypes.HDC,
+                                  ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+        def cb(_h, _dc, r, _lp):
+            rr = r.contents
+            out.append((rr.left, rr.top, rr.right - rr.left, rr.bottom - rr.top))
+            return 1
+        ctypes.windll.user32.EnumDisplayMonitors(None, None, proc(cb), 0)
+        return out
+    except Exception as e:
+        log.info("no se pudieron contar los monitores: %r", e)
+        return []
+
+
+def list_screens(ffmpeg=None):
+    """Las pantallas de este PC que se pueden poner en el mosaico, como dispositivos de la lista
+    de cámaras (con "screen": True)."""
+    if not SCREEN_CAPTURE:
+        return []
+
+    def dev(spec, name):
+        return {"name": name, "alt": None, "label": "🖥 " + name, "spec": spec, "screen": True}
+    if sys.platform == "win32":
+        mons = _win_monitors()
+        if _has_ddagrab(ffmpeg):
+            if len(mons) <= 1:
+                return [dev(SCREEN_SPEC + "0", "Pantalla de este PC")]
+            return [dev(SCREEN_SPEC + str(i), "Pantalla {0}".format(i + 1)) for i in range(len(mons))]
+        return [dev(SCREEN_SPEC, "Pantalla de este PC")]
+    if os.environ.get("DISPLAY"):
+        return [dev(SCREEN_SPEC, "Pantalla de este PC")]
+    return []
+
+
+def _screen_input(spec):
+    idx = spec[len(SCREEN_SPEC):]
+    fps = str(SCREEN_FPS)
+    if sys.platform == "win32":
+        if idx.isdigit() and _has_ddagrab():
+            return ["-f", "lavfi", "-i",
+                    "ddagrab=output_idx={0}:framerate={1}:draw_mouse=1,hwdownload,format=bgra"
+                    .format(idx, fps)]
+        return ["-f", "gdigrab", "-framerate", fps, "-draw_mouse", "1", "-i", "desktop"]
+    return ["-f", "x11grab", "-framerate", fps, "-draw_mouse", "1",
+            "-i", os.environ.get("DISPLAY", ":0")]
+
+
 def _dshow_input(kind, spec, opt=None, timeout_us=None):
     """opt: modo de captura (vídeo) o tamaño del búfer en ms (audio; 0 = el del dispositivo).
     timeout_us: solo para una cámara de red (ver _net_video_input) -- se ignora en una
@@ -1087,6 +1173,8 @@ def _dshow_input(kind, spec, opt=None, timeout_us=None):
     if kind == "video":
         if _is_net_spec(spec):
             return _net_video_input(spec, opt, timeout_us)
+        if _is_screen_spec(spec):
+            return _screen_input(spec)
         return (["-f", "dshow", "-rtbufsize", "512M"] + capture_args(opt) +
                 ["-i", "video=" + spec])
     buf = 50 if opt is None else int(opt)
@@ -10913,6 +11001,11 @@ class CamApp:
         self.lbl_timer.config(width=11 if mini else 0)
         full = mode == "fullscreen"
         self.btn_viewfs.place_forget()
+        if mini or full:
+            self.menubar.pack_forget()
+        elif not self.menubar.winfo_manager():
+            self.menubar.pack(fill="x", side="top", before=self.bar if self.bar.winfo_manager()
+                              else self.main)
         if full:
             # solo el mosaico: sin barra, pestañas, vúmetros ni barra de estado
             for w in (self.bar, self.sbar, self.left, self.mrow, self.lbl_info, self.lbl_hint):
@@ -10922,6 +11015,8 @@ class CamApp:
         else:
             if not self.bar.winfo_manager():
                 self.bar.pack(fill="x", side="top", before=self.main)
+                if self.menubar.winfo_manager():
+                    self.menubar.pack_configure(before=self.bar)
             if not self.sbar.winfo_manager():
                 self.sbar.pack(fill="x", side="bottom", after=self.main)
             if not self.mrow.winfo_manager():
@@ -10954,7 +11049,7 @@ class CamApp:
                 self.lbl_hint.pack(fill="x")
         # clam da a cada botón un ancho mínimo de 11 caracteres; en compacto/mini, el del texto
         for b in (self.btn_prev, self.btn_rec, self.btn_photo, self.btn_vcam, self.btn_pin, self.btn_mode,
-                  self.btn_exit, self.btn_wclose, self.btn_wrest, self.btn_wmin):
+                  self.btn_wclose, self.btn_wrest, self.btn_wmin):
             b.config(width=0 if small else -11)
         self._mode_var.set(mode)
         self._refresh_pin()
@@ -11681,6 +11776,8 @@ class CamApp:
     # ------------------------------------------------------------ interfaz
     def _build_ui(self):
         r = self.root
+        self.menubar = tk.Frame(r, bg=BG, bd=0, highlightthickness=0)
+        self.menubar.pack(fill="x")
         bar = ttk.Frame(r, style="Bar.TFrame")
         bar.pack(fill="x")
         inner = ttk.Frame(bar, style="Bar.TFrame")
@@ -11714,14 +11811,10 @@ class CamApp:
             b = ttk.Button(inner, text=text, command=cmd)
             self._bar_right.append((b, modes))
             return b
-        self.btn_exit = rbtn("Salir", self.on_close, {N})
-        rbtn("Abrir carpeta", self._open_dir, {N})
-        rbtn("Registro", self._open_log, {N})
+        # (pack 64: Salir, Abrir carpeta, Registro, Diagnóstico, Acerca de y Actualizaciones están
+        # ahora en el menú de arriba -- ver _build_menubar --; aquí, lo de usar a cada rato)
         rbtn("⚠  Reiniciar", self.panic_reset, {N})
-        rbtn("Diagnóstico", self._diagnose, {N})
         self.btn_sync = rbtn("⏱  Sincronizar", self.sync_open, {N})
-        rbtn("☕  Acerca de", self.show_about, {N})
-        rbtn("🔄  Actualizaciones", self.show_updates, {N})
         # barra mini (sin marco de ventana): cerrar, restaurar (= modo normal, como Esc) y minimizar
         self.btn_wclose = rbtn("✕", self.on_close, {M})
         self.btn_wclose.config(style="Close.TButton")
@@ -11780,6 +11873,8 @@ class CamApp:
         self._build_color_tab(inner[2])
         self._build_audio_tab(inner[3])
         self._build_out_tab(inner[4])
+        self._tabs = tabs
+        self._build_menubar()
         self.root.bind_all("<MouseWheel>", self._tab_wheel, add="+")
         self.root.bind_all("<Button-4>", self._tab_wheel, add="+")
         self.root.bind_all("<Button-5>", self._tab_wheel, add="+")
@@ -11839,6 +11934,270 @@ class CamApp:
         if live:
             self._live.add(str(cb))
         return cb
+
+    # ------------------------------------------------------------ menú (pack 64)
+    def _build_menubar(self):
+        """El menú clásico de arriba: Archivo · Ver · Cámaras · Audio · Salida · Herramientas ·
+        Ayuda -- todo lo que se puede hacer, en un sitio donde buscarlo (lo de las pestañas y
+        botones sigue donde estaba). Oscuro, como el resto: botones de menú de Tk, no el menú del
+        sistema (en Windows, siempre claro). Alt + la letra subrayada abre cada uno; F10, el
+        primero. Cada menú se pone al día al abrirse (grabando, qué está activo...)."""
+        mb = self.menubar
+        self._menus = {}
+        self._mbuttons = {}
+
+        def menu(title, underline, fill):
+            b = tk.Menubutton(mb, text=title, underline=underline, bg=BG, fg=FG,
+                              activebackground=PANEL2, activeforeground=FG, relief="flat", bd=0,
+                              padx=9, pady=3, font=("Segoe UI", 9), highlightthickness=0)
+            m = self._menu(b)
+            m.configure(postcommand=lambda: self._menu_fill(title))
+            b.configure(menu=m)
+            b.pack(side="left")
+            self._menus[title] = m
+            self._mbuttons[title] = b
+            self._menu_fillers = getattr(self, "_menu_fillers", {})
+            self._menu_fillers[title] = fill
+            key = title[underline].lower()
+            self.root.bind_all("<Alt-KeyPress-{0}>".format(key),
+                               lambda e, t=title: self._menu_post(t), add="+")
+            self.root.bind_all("<Alt-KeyPress-{0}>".format(key.upper()),
+                               lambda e, t=title: self._menu_post(t), add="+")
+            return m
+        menu("Archivo", 0, self._menu_file)
+        menu("Ver", 0, self._menu_view)
+        menu("Cámaras", 0, self._menu_cams)
+        menu("Audio", 1, self._menu_audio)
+        menu("Salida", 0, self._menu_out)
+        menu("Herramientas", 0, self._menu_tools)
+        menu("Ayuda", 1, self._menu_help)
+        self.root.bind_all("<F10>", lambda e: (self._menu_post("Archivo"), "break")[1])
+        for t in self._menus:
+            self._menu_fill(t)
+
+    def _menu_fill(self, title):
+        """(al abrirse) Rehace ese menú con lo de ahora."""
+        m = self._menus[title]
+        m.delete(0, "end")
+        self._menu_fillers[title](m)
+
+    def _menu_post(self, title):
+        if not self.menubar.winfo_ismapped():
+            return "break"
+        b = self._mbuttons[title]
+        self._menu_fill(title)
+        self.root.update_idletasks()
+        try:
+            self._menus[title].tk_popup(b.winfo_rootx(), b.winfo_rooty() + b.winfo_height())
+        finally:
+            self._menus[title].grab_release()
+        return "break"
+
+    def _go_tab(self, i):
+        """Lleva a esa pestaña (en modo normal: en los otros no se ven)."""
+        if self.mode != "normal":
+            self.set_mode("normal")
+        try:
+            self.nb.select(self._tabs[i])
+        except Exception:
+            pass
+
+    def _menu_file(self, m):
+        st = lambda ok: "normal" if ok else "disabled"      # noqa: E731
+        can_rec = str(self.btn_rec.cget("state")) != "disabled"
+        m.add_command(label="■  Parar la grabación" if self.recording else "●  Grabar",
+                      accelerator="F9", command=self.toggle_rec, state=st(can_rec))
+        m.add_command(label="Hacer una foto", accelerator="F8", command=self.take_photo,
+                      state=st(str(self.btn_photo.cget("state")) != "disabled"))
+        m.add_command(label="Reanudar la vista previa" if (self.paused or not self.previewing) else
+                      "Pausar la vista previa", accelerator="F5", command=self.toggle_preview,
+                      state=st(str(self.btn_prev.cget("state")) != "disabled"))
+        m.add_separator()
+        m.add_command(label="Abrir la carpeta de las grabaciones", command=self._open_dir)
+        m.add_command(label="Elegir la carpeta de las grabaciones…", state=st(not self.recording),
+                      command=lambda: (self._pick_dir(), self.save_config()))
+        m.add_separator()
+        m.add_command(label="Salir", command=self.on_close)
+
+    def _menu_view(self, m):
+        for md in ("normal", "compact", "mini"):
+            m.add_radiobutton(label=MODE_NAMES[md], variable=self._mode_var, value=md,
+                              command=lambda md=md: self.set_mode(md),
+                              accelerator="F11" if md == "compact" else "")
+        m.add_command(label="Pantalla completa (solo el mosaico)", command=self.toggle_fullscreen)
+        m.add_command(label="Quitar «fijar encima»" if self._pinned else
+                      "Fijar encima de las demás ventanas", command=self.toggle_pin)
+        m.add_separator()
+        for i, t in enumerate(("Cámaras", "Encuadre", "Color", "Audio", "Salida")):
+            m.add_command(label="Pestaña «{0}»".format(t), command=lambda i=i: self._go_tab(i))
+        m.add_separator()
+        m.add_command(label="Encuadrar sobre la imagen…", command=self._edit_toggle,
+                      state="normal" if (self.sel in self.order and not self.recording)
+                      else "disabled")
+
+    def _menu_cams(self, m):
+        st = lambda ok: "normal" if ok else "disabled"      # noqa: E731
+        free = not self.recording and not self.busy
+        add = self._menu(m)
+        add.add_command(label="Cámara de red (cámara IP, app del móvil, otro cam-ui)…",
+                        command=self._net_cam_dialog, state=st(free))
+        add.add_command(label="Móvil o tableta (su cámara, desde el navegador)…",
+                        command=lambda: self._remote_add_dialog("movil"))
+        add.add_separator()
+        screens = [d for d in self.vdevs if d.get("screen")]
+        if len(screens) > 1:
+            sm = self._menu(add)
+            for d in screens:
+                sm.add_command(label=d["name"], command=lambda l=d["label"]: self._use_cam(l),
+                               state=st(free and d["label"] not in self.order))
+            add.add_cascade(label="Pantalla de este PC", menu=sm)
+        elif screens:
+            add.add_command(label="Pantalla de este PC",
+                            command=lambda l=screens[0]["label"]: self._use_cam(l),
+                            state=st(free and screens[0]["label"] not in self.order))
+        else:
+            add.add_command(label="Pantalla de este PC (no disponible aquí)", state="disabled")
+        add.add_command(label="Pantalla de otro ordenador (desde su navegador)…",
+                        command=lambda: self._remote_add_dialog("pc"))
+        add.add_command(label="Pantalla de un Android (app ScreenStream)…", state=st(free),
+                        command=lambda: self._net_cam_dialog(preset="android"))
+        add.add_command(label="Pantalla de un iPhone/iPad u OBS (recibir una emisión)…",
+                        state=st(free), command=lambda: self._net_cam_dialog(preset="push"))
+        m.add_cascade(label="Añadir", menu=add, underline=0)
+        m.add_command(label="Refrescar la lista de dispositivos", state=st(free),
+                      command=self._refresh_devices)
+        m.add_command(label="Quitar la cámara de red seleccionada",
+                      state=st(free and bool(self.vdev.get(self.sel, {}).get("net"))),
+                      command=self._del_net_cam)
+        m.add_command(label="Móviles emparejados…", command=self._phonecam_show_devices_dialog)
+        m.add_separator()
+        m.add_command(label="Sincronizar cámaras y sonido (claqueta)…", command=self.sync_open)
+        m.add_command(label="Propiedades del driver de la seleccionada…",
+                      state=st(free and bool(self.sel) and not self._nodrv(self.sel)),
+                      command=self._driver_dialog)
+        m.add_command(label="Reiniciar las cámaras (pánico)", accelerator="F12",
+                      command=self.panic_reset)
+
+    def _menu_audio(self, m):
+        m.add_command(label="Entradas y canales…", command=lambda: self._go_tab(3))
+        m.add_command(label="Sincronía audio ↔ vídeo…", command=self.avsync_open)
+        m.add_checkbutton(label="Grabar el sonido de cada móvil u ordenador en su propia pista",
+                          variable=self.v_xaudio, command=self._xaudio_changed)
+
+    def _menu_out(self, m):
+        self._vcam_var.set(bool(self.vcam_on))
+        self._ip_var.set(bool(self.ipout_on))
+        m.add_checkbutton(label="Cámara virtual (videollamadas, OBS)", variable=self._vcam_var,
+                          command=self.toggle_vcam)
+        m.add_checkbutton(label="En la red (verlo desde otro equipo o móvil)", variable=self._ip_var,
+                          command=self.toggle_ipout)
+        m.add_command(label="Abrir en VLC (para enviar a Chromecast)…", command=self._open_in_vlc)
+        m.add_separator()
+        m.add_command(label="Formato, calidad y carpeta…", command=lambda: self._go_tab(4))
+        m.add_command(label="Cámara del móvil: direcciones y contraseña…",
+                      command=lambda: self._go_tab(4))
+        m.add_command(label="Instalar el certificado en iPhone/iPad…",
+                      command=self._phonecam_show_cert_dialog)
+
+    def _menu_tools(self, m):
+        m.add_command(label="Diagnóstico", command=self._diagnose)
+        m.add_command(label="Ver el registro (camui.log)", command=self._open_log)
+        m.add_command(label="Icono de la bandeja…", command=lambda: self._tray_boot(True))
+        if sys.platform == "win32":
+            m.add_command(label="No arrancar con Windows" if self.startup_on else
+                          "Arrancar con Windows", command=self.toggle_startup)
+
+    def _menu_help(self, m):
+        m.add_command(label="Novedades y actualizaciones…", command=self.show_updates)
+        m.add_command(label="Página de cam-ui", command=lambda: self._open_url(
+            UPDATE_BASE.rsplit("/dl/", 1)[0] + "/"))
+        m.add_separator()
+        m.add_command(label="Acerca de cam-ui…", command=self.show_about)
+
+    def _use_cam(self, lab):
+        """Marca esa cámara (pantalla...) y la pone en el mosaico."""
+        if lab not in self.cams or self.recording or self.busy:
+            return
+        self.cams[lab].use = True
+        if lab not in self.order:
+            self.order.append(lab)
+        self._select(lab)
+        self._fill_tree()
+        self._on_change()
+
+    def _remote_add_dialog(self, kind):
+        """Cómo añadir un móvil (su cámara) o la pantalla de otro ordenador: los dos entran por
+        la misma página de cam-ui desde su navegador (ver _PHONECAM_HTML); aquí, la dirección
+        (y el QR, para el móvil), y lo que hace falta en cada caso."""
+        old = getattr(self, "_radd_dlg", None)
+        if old is not None:
+            try:
+                old.destroy()
+            except Exception:
+                pass
+        pc = kind == "pc"
+        top = tk.Toplevel(self.root)
+        self._radd_dlg = top
+        top.title("Añadir la pantalla de otro ordenador" if pc else "Añadir un móvil o tableta")
+        top.configure(bg=BG)
+        top.transient(self.root)
+        top.resizable(False, False)
+        frm = ttk.Frame(top)
+        frm.pack(fill="both", expand=True, padx=14, pady=12)
+        urls = self._phonecam_add_url_list() if self.phonecam.active else []
+        if not self.phonecam.active:
+            ttk.Label(frm, foreground="#ff6b6b", wraplength=420, justify="left",
+                      text="La «Cámara del móvil» no está funcionando ahora (mira la pestaña "
+                           "«Salida»).").pack(anchor="w")
+        if pc:
+            txt = ("En el otro ordenador (Windows, Mac o Linux), abre en Chrome, Edge, Firefox o "
+                   "Safari una de estas direcciones, entra con la contraseña de cam-ui y pulsa "
+                   "«🖥️ Compartir la pantalla»: la pantalla entera, una ventana o una pestaña. "
+                   "Aparece sola en el mosaico (💻), con su sonido en su propia pista.\n\n"
+                   "Si el navegador avisa de que la conexión no es privada, es el certificado de "
+                   "cam-ui: «Configuración avanzada» → «Continuar».")
+        else:
+            txt = ("En el móvil o la tableta, lee este código con la cámara (o escribe una de las "
+                   "direcciones en su navegador) y sigue los pasos: aparece solo en el mosaico, "
+                   "con su sonido en su propia pista.")
+        ttk.Label(frm, text=txt, wraplength=420, justify="left").pack(anchor="w")
+        if urls and not pc:
+            photo = self._phonecam_qr_photo(urls[0])
+            if photo is not None:
+                q = ttk.Label(frm, image=photo)
+                q.image = photo
+                q.pack(anchor="w", pady=(8, 0))
+        if urls:
+            box = tk.Text(frm, height=min(4, len(urls)), width=52, bg=PANEL, fg=FG, bd=0,
+                          highlightthickness=0, font=("Consolas", 10))
+            box.insert("1.0", "\n".join(urls))
+            box.configure(state="disabled")
+            box.pack(anchor="w", pady=(8, 0))
+        if pc and not (self.v_phonecampass.get() or "").strip():
+            ttk.Label(frm, foreground="#ffb454", wraplength=420, justify="left",
+                      text="Aún no hay contraseña: ponla en «Salida → Cámara del móvil» (es la que "
+                           "se escribe en el otro ordenador).").pack(anchor="w", pady=(8, 0))
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", pady=(10, 0))
+
+        def copy():
+            if urls:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(urls[0])
+                self._set_status("Dirección copiada: {0}".format(urls[0]))
+        ttk.Button(btns, text="Cerrar", command=top.destroy).pack(side="right")
+        if urls:
+            ttk.Button(btns, text="Copiar la dirección", command=copy).pack(side="right", padx=6)
+        if pc:
+            ttk.Button(btns, text="Contraseña…",
+                       command=lambda: (top.destroy(), self._go_tab(4),
+                                        self.e_phonecampass.focus_set())).pack(side="left")
+        top.bind("<Escape>", lambda e: top.destroy())
+        try:
+            _center_over(top, self.root)
+        except Exception:
+            pass
+        self._radd = dict(top=top, urls=urls, text=txt)
 
     def _scroll_tab(self, tab):
         """Devuelve un marco interior con barra de desplazamiento dentro de la pestaña."""
@@ -12322,19 +12681,19 @@ class CamApp:
         self._set_status("Buscando dispositivos…")
 
         def work():
-            return list_devices()
+            return list_devices(), list_screens(self.eng.ffmpeg)
 
         def done(res):
             if isinstance(res, Exception):
                 self._set_status("No se pudieron listar los dispositivos: {0}".format(res))
                 return
             known = self._known_alts()
-            self.vdevs, self.adevs = res
+            (self.vdevs, self.adevs), screens = res
             self.vdevs = label_devices(list(self.vdevs), known)   # cámaras iguales: cada una, su número
             if not self.vdevs:                          # plan B en el hilo principal
                 self.vdevs = label_devices(list_video_pygrabber())
                 log.info("pygrabber: %d camaras", len(self.vdevs))
-            self.vdevs = list(self.vdevs) + list(self.net_cams.values())
+            self.vdevs = list(self.vdevs) + list(self.net_cams.values()) + list(screens)
             self.vdev = dict((d["label"], d) for d in self.vdevs)
             self.adev = dict((d["label"], d) for d in self.adevs)
             self._apply_devices(first)
@@ -12357,8 +12716,9 @@ class CamApp:
         if first:
             self.order = [n for n in self._cfg.get("order", []) if n in self.vdev and
                           self.cams[n].use]
-            if not self._cfg and self.vdevs:                 # primer arranque
-                self.cams[self.vdevs[0]["label"]].use = True
+            real = [d for d in self.vdevs if not d.get("screen")]
+            if not self._cfg and real:                       # primer arranque
+                self.cams[real[0]["label"]].use = True
         self.order = [n for n in self.order if n in self.vdev and self.cams[n].use]
         for lab, cs in self.cams.items():
             if cs.use and lab in self.vdev and lab not in self.order:
@@ -12382,13 +12742,18 @@ class CamApp:
         self._bind_detail()
         self._redraw_map()
         self._update_info()
-        if not self.vdevs:
+        if not [d for d in self.vdevs if not d.get("screen")]:
             self._set_status("No se detectaron cámaras. Comprueba ffmpeg.exe y las cámaras.")
         elif self.order and not self.paused and not self.previewing:
             self._set_status("Iniciando la vista previa…")
             self.root.after(300, self._auto_preview)
         else:
             self._set_status("Listo. Marca al menos una cámara.")
+
+    def _nodrv(self, lab):
+        """¿Esa cámara no tiene driver ni modos de captura (una de red, una pantalla)?"""
+        d = self.vdev.get(lab) or {}
+        return bool(d.get("net") or d.get("screen"))
 
     def _add_net_cam(self):
         self._net_cam_dialog()
@@ -12422,13 +12787,16 @@ class CamApp:
         if self._layout_set and old_label in self._layout_set:
             self._layout_set = (self._layout_set - {old_label}) | {new_label}
 
-    def _net_cam_dialog(self, editing=None):
+    def _net_cam_dialog(self, editing=None, preset=None):
         """Cámara de red (http/https MJPEG o rtsp): el móvil con una app como IP Webcam, en la
         misma wifi, o la «salida en red» de otro PC con cam-ui. En pruebas: no hay forma de
         probarla aquí con un teléfono real. editing=<etiqueta>: se edita esa cámara ya añadida
         (doble clic en la lista) en vez de crear una nueva -- mismo diálogo, con el nombre y la
-        URL ya puestos, conservando su sitio en el mosaico y sus ajustes (zoom, color...)."""
+        URL ya puestos, conservando su sitio en el mosaico y sus ajustes (zoom, color...).
+        preset (pack 64, desde el menú «Cámaras → Añadir»): "android" (la pantalla de un Android
+        con ScreenStream) o "push" (recibir una emisión: iPhone/iPad, OBS)."""
         if self.recording or self.busy:
+            self._set_status("Para añadir una cámara, para antes la grabación.")
             return
         cur = self.net_cams.get(editing) if editing else None
         if editing and cur is None:
@@ -12508,6 +12876,14 @@ class CamApp:
         bar = ttk.Frame(frm)
         bar.grid(row=6, column=0, columnspan=2, sticky="e", pady=(8, 0))
         self._net_dlg = dict(top=top, name=name_var, url=url_var, push_info=push_info, err=err)
+        if preset == "android" and not cur:
+            name_var.set("Android")
+            url_var.set("http://")
+            e_url.focus_set()
+            e_url.icursor("end")
+        elif preset == "push" and not cur:
+            name_var.set("iPhone")
+            want_push()
 
         def ok():
             name = name_var.get().strip() or "Móvil"
@@ -12628,8 +13004,9 @@ class CamApp:
             if self.previewing:
                 self._set_status("Detén la vista previa para detectar los modos de la cámara.")
             return
-        if self.vdev.get(self.sel, {}).get("net"):
-            self._set_status("Las cámaras de red no tienen modos de captura que detectar.")
+        if self._nodrv(self.sel):
+            self._set_status("Las cámaras de red y las pantallas no tienen modos de captura que "
+                             "detectar.")
             return
         spec = self.vdev[self.sel]["spec"]
         lab = self.sel
@@ -12652,8 +13029,9 @@ class CamApp:
             if self.recording:
                 self._set_status("No se pueden probar modos mientras se graba.")
             return
-        if self.vdev.get(self.sel, {}).get("net"):
-            self._set_status("Las cámaras de red no tienen modos de captura que probar.")
+        if self._nodrv(self.sel):
+            self._set_status("Las cámaras de red y las pantallas no tienen modos de captura que "
+                             "probar.")
             return
         spec, lab = self.vdev[self.sel]["spec"], self.sel
         if not messagebox.askokcancel(
@@ -12806,9 +13184,10 @@ class CamApp:
         for w in self.color_widgets:
             self._set_state(w, bool(cs))               # el color se puede tocar grabando
         is_net = bool(cs) and self.vdev.get(self.sel, {}).get("net")
-        self._set_state(self.w_driver, free and not is_net)
-        self._set_state(self.w_detect, free and not is_net)
-        self._set_state(self.w_probe, free and not is_net)
+        nodrv = bool(cs) and self._nodrv(self.sel)
+        self._set_state(self.w_driver, free and not nodrv)
+        self._set_state(self.w_detect, free and not nodrv)
+        self._set_state(self.w_probe, free and not nodrv)
         self._set_state(self.btn_net_del, bool(cs) and is_net and not self.recording)
         self.w_edit.config(text="✔   Terminar el encuadre" if self.editing
                            else "✂   Encuadrar sobre la imagen…")
@@ -13404,7 +13783,7 @@ class CamApp:
         barras, encuadrar), voltear, girar, captura, destacada, quitar del mosaico, restablecer.
         Lo mismo que el panel de la derecha (las mismas variables), sin tener que buscarla."""
         rec = self.recording
-        is_net = bool(self.vdev.get(lab, {}).get("net"))
+        is_net = self._nodrv(lab)                    # (también las pantallas: sin driver ni modos)
         st = lambda ok: "normal" if ok else "disabled"      # noqa: E731
         m = self._menu()
         m.add_command(label="«{0}»".format(lab if len(lab) <= 40 else lab[:39] + "…"),
@@ -13526,7 +13905,7 @@ class CamApp:
                 d.lift()
                 return
             d.close()
-        is_net = bool(self.vdev.get(lab, {}).get("net"))
+        is_net = self._nodrv(lab)
         self._color_dlg = CamColorDialog(
             self.root, lab, cs, on_copy=lambda: self._cam_do(lab, self._copy_color_all),
             on_driver=None if is_net else

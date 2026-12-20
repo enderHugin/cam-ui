@@ -1,5 +1,17 @@
 # Novedades de cam-ui
 
+## pack 64 — 2026.12.20
+- **Menú clásico arriba**: Archivo · Ver · Cámaras · Audio · Salida · Herramientas · Ayuda, con todo
+  lo que se puede hacer en un sitio donde buscarlo (Alt + la letra subrayada abre cada uno; F10,
+  el primero). Lo de las pestañas y los botones sigue donde estaba; lo que había suelto a la
+  derecha de la barra (Registro, Diagnóstico, Actualizaciones, Acerca de, Abrir carpeta, Salir)
+  ahora está en el menú, y en la barra quedan Sincronizar y Reiniciar.
+- **«Cámaras → Añadir»** lo junta todo: cámara de red, móvil o tableta (con su QR), pantalla de
+  este PC, pantalla de otro ordenador (con las direcciones que hay que abrir en él y el aviso si
+  falta la contraseña), de un Android (ScreenStream) y de un iPhone/iPad (recibir una emisión).
+- **La pantalla de este PC, como una cámara más**: «🖥 Pantalla de este PC» en la lista de
+  cámaras (con varios monitores, una por monitor). Se marca como cualquier otra, o desde el menú.
+
 ## pack 63 — 2026.12.18
 - **Compartir la pantalla de un ordenador**, como una cámara más del mosaico. En la misma página que
   usa el móvil para su cámara, desde Chrome, Edge, Firefox o Safari de un ordenador (Windows, Mac,
