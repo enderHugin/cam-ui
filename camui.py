@@ -85,7 +85,7 @@ CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.20"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 65                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 66                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -448,8 +448,8 @@ def mode_key(mode):
 
 
 def list_camera_modes(spec):
-    if _is_net_spec(spec):
-        return []                          # una URL no anuncia modos DirectShow; se usa tal cual
+    if _is_net_spec(spec) or _is_screen_spec(spec):
+        return []                          # una URL o una pantalla no anuncian modos DirectShow
     return parse_camera_modes(_run_ffmpeg(["-list_options", "true", "-f", "dshow",
                                            "-i", "video=" + spec]))
 
@@ -1084,10 +1084,16 @@ def _offline_lavfi(w, h, fps, label):
 # «pantalla:N» es el monitor N (0, 1...): en Windows con ddagrab (ffmpeg 6 o más nuevo: copia lo
 # que hay en la tarjeta gráfica, sin cargar el PC); sin él, gdigrab, todo el escritorio junto
 # («pantalla:»). En Linux, x11grab (lo que usan las pruebas, con SCREEN_CAPTURE = True).
-SCREEN_CAPTURE = sys.platform == "win32"
+# (pack 66) Hay PCs en los que ddagrab está pero Windows no le deja copiar la pantalla («Selected
+# output not supported»: portátiles con dos tarjetas gráficas, escritorio remoto...). Antes se
+# reintentaba lo mismo una y otra vez y la pantalla no salía nunca; ahora se prueba una vez y, si
+# no va, gdigrab (copia lo que se ve con la CPU: algo más de trabajo, pero va en todos).
+SCREEN_OS = sys.platform
+SCREEN_CAPTURE = SCREEN_OS == "win32"
 SCREEN_FPS = 30
 SCREEN_SPEC = "pantalla:"
 _DDAGRAB = {}
+_DDA_OK = {}                    # (ffmpeg, monitor) -> ¿ddagrab copia de verdad esa pantalla?
 
 
 def _is_screen_spec(spec):
@@ -1099,7 +1105,7 @@ def _has_ddagrab(ffmpeg=None):
     ff = ffmpeg or FFMPEG
     if ff not in _DDAGRAB:
         ok = False
-        if sys.platform == "win32":
+        if SCREEN_OS == "win32":
             try:
                 r = subprocess.run([ff, "-hide_banner", "-h", "filter=ddagrab"],
                                    stdin=subprocess.DEVNULL, capture_output=True, timeout=15,
@@ -1111,9 +1117,51 @@ def _has_ddagrab(ffmpeg=None):
     return _DDAGRAB[ff]
 
 
+def _ddagrab_works(idx, ffmpeg=None):
+    """¿ddagrab llega a dar un fotograma del monitor idx en este PC? Se prueba una vez (menos de
+    un segundo) y se recuerda mientras cam-ui siga abierto."""
+    ff = ffmpeg or FFMPEG
+    key = (ff, str(idx))
+    if key not in _DDA_OK:
+        err = ""
+        try:
+            r = subprocess.run([ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i",
+                                "ddagrab=output_idx={0}:framerate=5,hwdownload,format=bgra".format(idx),
+                                "-frames:v", "1", "-f", "null", "-"],
+                               stdin=subprocess.DEVNULL, capture_output=True, timeout=10,
+                               creationflags=CREATE_NO_WINDOW)
+            ok = r.returncode == 0
+            err = (r.stderr or b"").decode("utf-8", "replace").strip()
+        except Exception as e:
+            ok, err = False, repr(e)
+        _DDA_OK[key] = ok
+        if ok:
+            log.info("pantalla %s: se copia con ddagrab", idx)
+        else:
+            log.warning("pantalla %s: este PC no deja copiarla con ddagrab; se usa gdigrab:\n%s",
+                        idx, err[-400:])
+    return _DDA_OK[key]
+
+
+def ddagrab_failed(err, ffmpeg=None):
+    """Una pantalla que iba con ddagrab no arrancó (err: lo que dijo ffmpeg): desde ahora, gdigrab
+    para todas. True si era eso (y hay que reintentar ya, con gdigrab)."""
+    if "ddagrab" not in (err or ""):
+        return False
+    ff = ffmpeg or FFMPEG
+    changed = False
+    for i in range(max(1, len(_win_monitors()))):
+        if _DDA_OK.get((ff, str(i))) is not False:
+            changed = True
+        _DDA_OK[(ff, str(i))] = False
+    if changed:
+        log.warning("la pantalla no arranca con ddagrab; se usa gdigrab:\n%s", (err or "")[-400:])
+    return changed
+
+
 def _win_monitors():
     """[(x, y, ancho, alto)] de cada monitor (Windows), o []."""
-    if sys.platform != "win32":
+    if SCREEN_OS != "win32":
         return []
     try:
         import ctypes
@@ -1141,7 +1189,7 @@ def list_screens(ffmpeg=None):
 
     def dev(spec, name):
         return {"name": name, "alt": None, "label": "🖥 " + name, "spec": spec, "screen": True}
-    if sys.platform == "win32":
+    if SCREEN_OS == "win32":
         mons = _win_monitors()
         if _has_ddagrab(ffmpeg):
             if len(mons) <= 1:
@@ -1156,12 +1204,19 @@ def list_screens(ffmpeg=None):
 def _screen_input(spec):
     idx = spec[len(SCREEN_SPEC):]
     fps = str(SCREEN_FPS)
-    if sys.platform == "win32":
-        if idx.isdigit() and _has_ddagrab():
+    if SCREEN_OS == "win32":
+        if idx.isdigit() and _has_ddagrab() and _ddagrab_works(idx):
             return ["-f", "lavfi", "-i",
                     "ddagrab=output_idx={0}:framerate={1}:draw_mouse=1,hwdownload,format=bgra"
                     .format(idx, fps)]
-        return ["-f", "gdigrab", "-framerate", fps, "-draw_mouse", "1", "-i", "desktop"]
+        g = ["-f", "gdigrab", "-framerate", fps, "-draw_mouse", "1"]
+        mons = _win_monitors() if idx.isdigit() else []
+        if len(mons) > 1 and int(idx) < len(mons):
+            # con varios monitores, solo el suyo (gdigrab copia de un trozo del escritorio)
+            x, y, w, h = mons[int(idx)]
+            g += ["-offset_x", str(x), "-offset_y", str(y),
+                  "-video_size", "{0}x{1}".format(w - w % 2, h - h % 2)]
+        return g + ["-i", "desktop"]
     return ["-f", "x11grab", "-framerate", fps, "-draw_mouse", "1",
             "-i", os.environ.get("DISPLAY", ":0")]
 
@@ -7709,6 +7764,8 @@ class _DshowSource(_HubSource):
                 self.hub._event("badmode", self, self.mode)
                 self.mode = ""
                 continue
+            if not got and _is_screen_spec(self.spec) and ddagrab_failed(err):
+                continue                        # (pack 66) otra vez ya, con gdigrab
             self.went_down(err)
             if self._retry_wait(n):
                 return

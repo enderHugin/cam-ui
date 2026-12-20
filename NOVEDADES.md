@@ -1,5 +1,14 @@
 # Novedades de cam-ui
 
+## pack 66 — 2026.12.20
+- **La pantalla de este PC no salía en algunos equipos** (portátiles con dos tarjetas gráficas,
+  escritorio remoto…): Windows no deja usar ahí la forma rápida de copiarla («Selected output not
+  supported» en el registro) y cam-ui lo reintentaba igual una y otra vez. Ahora lo prueba una
+  vez y, si no va, usa la forma clásica (algo más de trabajo para el PC, pero va en todos). Con
+  varios monitores, cada «Pantalla N» sigue siendo solo la suya.
+- A la pantalla ya no se le piden «modos» como a una cámara (salía un error sin importancia en el
+  registro).
+
 ## pack 65 — 2026.12.20
 - **Cámara virtual sin OBS: ahora se ofrece ponerla**, en vez del mensaje con una dirección que no
   se podía pulsar. Si falta OBS Studio, un botón «Instalar OBS Studio» lo instala (Windows pide
