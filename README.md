@@ -71,7 +71,8 @@ Descarga `cam-ui-instalar.cmd` desde la página del proyecto y ábrelo: no neces
   mosaico, con la vista previa al tamaño de la pantalla; botón «⛶» sobre la imagen, Esc o doble
   clic para salir), con icono en la bandeja.
 - Botón de pánico (F12) que cierra todos los ffmpeg.
-- Cámara virtual (OBS Studio + `pyvirtualcam`) para usar el mosaico en videollamadas; solo vídeo.
+- Cámara virtual (OBS Studio + `pyvirtualcam`) para usar el mosaico en videollamadas; solo vídeo. Si
+  falta OBS, cam-ui ofrece instalarlo (o registrar su cámara virtual) y luego la activa sola.
 - Cámara de red: un móvil por wifi (http/rtsp, p. ej. «IP Webcam» en Android) como una cámara más;
   también vale la «salida en red» de otro PC con cam-ui, para encadenar varios equipos. Los otros
   cam-ui de la misma red con «En la red» encendida aparecen solos en la lista («🖥 nombre del

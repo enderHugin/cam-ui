@@ -85,7 +85,7 @@ CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.20"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 64                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 65                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -1625,11 +1625,132 @@ VCAM_SIZES = (("1280×720  (recomendado)", (1280, 720)), ("1920×1080", (1920, 1
 # RGB es el de por defecto de pyvirtualcam y el que admite el backend de OBS; RGBA lo rechaza
 # con «Unsupported image format», así que va el último (Unity Capture sí lo admite).
 VCAM_FORMATS = (("RGB", "rgb24", 3), ("BGR", "bgr24", 3), ("RGBA", "rgba", 4))
-VCAM_INSTALL_HELP = ("Hace falta OBS Studio instalado (gratis, obsproject.com): CamWin32 usa su "
+VCAM_INSTALL_HELP = ("Hace falta OBS Studio instalado (gratis, obsproject.com): se usa su "
                      "cámara virtual, no hay que abrir OBS. Si ya lo tienes y falla, cierra la "
                      "cámara virtual de OBS si la tenías iniciada (solo puede usarla un programa) "
                      "y, si no aparece, ejecuta como administrador "
                      "«obs-studio\\data\\obs-plugins\\win-dshow\\virtualcam-install.bat».")
+
+
+# ---- (pack 65) Si falta la cámara virtual de OBS, se ofrece ponerla (en vez de solo decirlo) ----
+OBS_WINGET_ID = "OBSProject.OBSStudio"
+OBS_DOWNLOAD_URL = "https://obsproject.com/download"
+
+
+def vcam_missing_error(err):
+    """¿Ese error de pyvirtualcam es «no hay cámara virtual» (OBS sin instalar, o su cámara sin
+    registrar), y no otra cosa (en uso, formato...)?"""
+    t = str(err).lower()
+    return ("not found" in t or "no camera registered" in t or "did you install" in t) and \
+        "in use" not in t
+
+
+def obs_install_dir():
+    """La carpeta de OBS Studio en este PC (Windows), o None."""
+    if sys.platform != "win32":
+        return None
+    cands = []
+    try:
+        import winreg
+        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            for view in (getattr(winreg, "KEY_WOW64_64KEY", 0), getattr(winreg, "KEY_WOW64_32KEY", 0)):
+                try:
+                    with winreg.OpenKey(root, r"SOFTWARE\OBS Studio", 0, winreg.KEY_READ | view) as k:
+                        v, _t = winreg.QueryValueEx(k, "")
+                        if v:
+                            cands.append(v)
+                except OSError:
+                    pass
+    except ImportError:
+        pass
+    for env in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
+        if os.environ.get(env):
+            cands.append(os.path.join(os.environ[env], "obs-studio"))
+    for c in cands:
+        if os.path.isfile(os.path.join(c, "bin", "64bit", "obs64.exe")):
+            return c
+    return None
+
+
+def obs_vcam_register_cmd(obs_dir):
+    """(programa, parámetros, carpeta) para registrar la cámara virtual de OBS (como
+    administrador): su «virtualcam-install.bat» o, si no está, regsvr32 de sus DLL. None si no
+    hay nada que ejecutar."""
+    d = os.path.join(obs_dir, "data", "obs-plugins", "win-dshow")
+    bat = os.path.join(d, "virtualcam-install.bat")
+    if os.path.isfile(bat):
+        return bat, "", d
+    dlls = [os.path.join(d, n) for n in ("obs-virtualcam-module64.dll", "obs-virtualcam-module32.dll")
+            if os.path.isfile(os.path.join(d, n))]
+    if dlls:
+        return "cmd.exe", "/c " + " & ".join('regsvr32 /s "{0}"'.format(x) for x in dlls), d
+    return None
+
+
+def winget_exe():
+    w = shutil.which("winget")
+    if w:
+        return w
+    la = os.environ.get("LOCALAPPDATA")
+    if la and os.path.isfile(os.path.join(la, "Microsoft", "WindowsApps", "winget.exe")):
+        return os.path.join(la, "Microsoft", "WindowsApps", "winget.exe")
+    return None
+
+
+def run_elevated_wait(path, params="", cwd=None, timeout=300):
+    """Ejecuta como administrador (Windows enseña su ventana de permiso) y espera a que acabe.
+    (True, código de salida) o (False, por qué)."""
+    if sys.platform != "win32":
+        return False, "solo en Windows"
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class SEI(ctypes.Structure):
+            _fields_ = [("cbSize", wintypes.DWORD), ("fMask", ctypes.c_ulong),
+                        ("hwnd", wintypes.HWND), ("lpVerb", wintypes.LPCWSTR),
+                        ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR),
+                        ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int),
+                        ("hInstApp", wintypes.HINSTANCE), ("lpIDList", ctypes.c_void_p),
+                        ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY),
+                        ("dwHotKey", wintypes.DWORD), ("hIcon", wintypes.HANDLE),
+                        ("hProcess", wintypes.HANDLE)]
+        sei = SEI()
+        sei.cbSize = ctypes.sizeof(sei)
+        sei.fMask = 0x40                              # SEE_MASK_NOCLOSEPROCESS
+        sei.lpVerb, sei.lpFile, sei.lpParameters = "runas", path, params or None
+        sei.lpDirectory, sei.nShow = cwd, 0
+        if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)):
+            return False, "no se dio permiso (o no se pudo ejecutar)"
+        if not sei.hProcess:
+            return True, 0
+        ctypes.windll.kernel32.WaitForSingleObject(sei.hProcess, int(timeout * 1000))
+        code = wintypes.DWORD()
+        ctypes.windll.kernel32.GetExitCodeProcess(sei.hProcess, ctypes.byref(code))
+        ctypes.windll.kernel32.CloseHandle(sei.hProcess)
+        return True, int(code.value)
+    except Exception as e:
+        return False, repr(e)
+
+
+def winget_install_obs(timeout=1800):
+    """Instala OBS Studio con winget (Windows pide permiso). (True, texto) o (False, por qué)."""
+    w = winget_exe()
+    if not w:
+        return False, "winget no está en este Windows"
+    try:
+        r = subprocess.run([w, "install", "-e", "--id", OBS_WINGET_ID, "--silent",
+                            "--accept-package-agreements", "--accept-source-agreements"],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
+                           creationflags=CREATE_NO_WINDOW)
+        out = (r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace")
+        # 0: instalado; 0x8A150061: ya estaba; 0x8A15002B: ya estaba y al día (Windows puede
+        # dar el código con o sin signo)
+        codes = (0x8A150061, 0x8A15002B)
+        ok = r.returncode == 0 or r.returncode in codes or (r.returncode + (1 << 32)) in codes
+        return ok, out.strip()[-600:]
+    except Exception as e:
+        return False, repr(e)
 
 
 def vcam_size_label(size):
@@ -15374,10 +15495,10 @@ class CamApp:
             log.error("cámara virtual: no se pudo abrir: %s", e)
             self._refresh_buttons()
             if quiet:
-                self._later_status("No se pudo abrir la cámara virtual (¿OBS instalado?). Ver el botón 📹.")
+                self._later_status("No se pudo abrir la cámara virtual (¿OBS instalado?). Pulsa 📹 para "
+                                   "ponerla.")
             else:
-                messagebox.showerror("Cámara virtual", "No se pudo abrir la cámara virtual.\n\n{0}\n\n{1}".format(
-                    str(e).strip()[-600:], VCAM_INSTALL_HELP))
+                self._vcam_problem(e)
             return False
         self.vcam_on = True
         self.paused = False
@@ -15410,6 +15531,124 @@ class CamApp:
 
     def _later_status(self, txt):
         self.root.after(2500, lambda: self._set_status(txt))
+
+    def _vcam_problem(self, err):
+        """(pack 65) No se pudo abrir la cámara virtual: en vez de un mensaje con una dirección
+        que no se puede pulsar, una ventana que ofrece arreglarlo -- instalar OBS Studio (con
+        winget; si no hay, abrir su página de descarga) o, si ya está, registrar su cámara virtual
+        (como administrador) -- y, hecho eso, la vuelve a abrir sola."""
+        old = getattr(self, "_vcam_dlg", None)
+        if old is not None:
+            try:
+                old.destroy()
+            except Exception:
+                pass
+        missing = vcam_missing_error(err)
+        obs = obs_install_dir() if missing else None
+        reg = obs_vcam_register_cmd(obs) if obs else None
+        tried = getattr(self, "_vcam_fix_tried", False)
+        top = tk.Toplevel(self.root)
+        self._vcam_dlg = top
+        top.title("Cámara virtual")
+        top.configure(bg=BG)
+        top.transient(self.root)
+        top.resizable(False, False)
+        frm = ttk.Frame(top)
+        frm.pack(fill="both", expand=True, padx=16, pady=14)
+        if missing and not obs:
+            kind = "install"
+            txt = ("Para ofrecer el mosaico como una cámara más (Teams, Zoom, Meet…) se usa la "
+                   "cámara virtual de OBS Studio, y no está instalado en este PC.\n\n"
+                   "OBS Studio es gratis. Se instala una vez y no hace falta abrirlo.")
+        elif missing and reg and not tried:
+            kind = "register"
+            txt = ("OBS Studio está instalado, pero su cámara virtual no está registrada en Windows "
+                   "(pasa a veces tras actualizar OBS).\n\n"
+                   "Se puede registrar ahora: Windows pedirá permiso de administrador.")
+        else:
+            kind = "other"
+            txt = ("No se pudo abrir la cámara virtual.\n\n" + str(err).strip()[-400:] + "\n\n" +
+                   ("Ya se registró y sigue sin aparecer: prueba a reiniciar el PC. " if tried else "") +
+                   "Si OBS tiene su cámara virtual iniciada, ciérrala (solo puede usarla un programa).")
+        ttk.Label(frm, text=txt, wraplength=430, justify="left").pack(anchor="w")
+        prog = ttk.Label(frm, text="", style="Muted.TLabel", wraplength=430, justify="left")
+        prog.pack(anchor="w", pady=(8, 0))
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", pady=(12, 0))
+        acts = []
+
+        res = {}
+
+        def busy(msg):
+            prog.config(text=msg)
+            for b in acts:
+                b.state(["disabled"])
+            res.clear()
+            top.after(150, wait)
+
+        def wait():
+            # el trabajo va en otro hilo; Tk solo se toca desde aquí
+            if not top.winfo_exists():
+                return
+            if "r" in res:
+                done_fix(*res["r"])
+            else:
+                top.after(150, wait)
+
+        def done_fix(ok, msg):
+            if not top.winfo_exists():
+                return
+            if ok:
+                top.destroy()
+                self._vcam_fix_tried = True
+                self._set_status("Listo: se vuelve a abrir la cámara virtual…")
+                self.root.after(300, self._vcam_enable)
+            else:
+                prog.config(text="No se pudo: {0}".format(msg))
+                for b in acts:
+                    b.state(["!disabled"])
+
+        def install():
+            busy("Instalando OBS Studio… (puede tardar unos minutos; Windows pedirá permiso)")
+            self._set_status("Instalando OBS Studio…")
+
+            def run():
+                ok, msg = winget_install_obs()
+                log.info("cámara virtual: instalar OBS con winget: %s %s", ok, msg[-300:])
+                res["r"] = (ok, msg)
+            threading.Thread(target=run, daemon=True).start()
+
+        def register():
+            busy("Registrando la cámara virtual de OBS… (acepta el permiso de Windows)")
+
+            def run():
+                ok, code = run_elevated_wait(*reg)
+                log.info("cámara virtual: registrar la de OBS: %s %s", ok, code)
+                res["r"] = (ok and code == 0, code if ok else code)
+            threading.Thread(target=run, daemon=True).start()
+
+        def web():
+            self._open_url(OBS_DOWNLOAD_URL)
+        ttk.Button(btns, text="Cerrar", command=top.destroy).pack(side="right")
+        if kind == "install":
+            if winget_exe():
+                acts.append(ttk.Button(btns, text="Instalar OBS Studio", style="Accent.TButton",
+                                       command=install))
+            acts.append(ttk.Button(btns, text="Abrir la página de descarga", command=web))
+        elif kind == "register":
+            acts.append(ttk.Button(btns, text="Registrar la cámara virtual", style="Accent.TButton",
+                                   command=register))
+        else:
+            acts.append(ttk.Button(btns, text="Página de OBS Studio", command=web))
+        for b in acts:
+            b.pack(side="left", padx=(0, 6))
+        top.bind("<Escape>", lambda e: top.destroy())
+        try:
+            _center_over(top, self.root)
+        except Exception:
+            pass
+        self._vcam_dlg_info = dict(top=top, kind=kind, text=txt, prog=prog,
+                                   buttons=[str(b.cget("text")) for b in acts], acts=acts)
 
     def _vcam_offer_install(self):
         if self._vcam_asked and not messagebox.askyesno(

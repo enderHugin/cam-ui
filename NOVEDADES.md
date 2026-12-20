@@ -1,5 +1,14 @@
 # Novedades de cam-ui
 
+## pack 65 — 2026.12.20
+- **Cámara virtual sin OBS: ahora se ofrece ponerla**, en vez del mensaje con una dirección que no
+  se podía pulsar. Si falta OBS Studio, un botón «Instalar OBS Studio» lo instala (Windows pide
+  permiso; tarda unos minutos) y, al acabar, la cámara virtual se activa sola. Si el Windows no
+  tiene el instalador de aplicaciones (winget), «Abrir la página de descarga» abre la de OBS en el
+  navegador. Si OBS ya está pero su cámara virtual no quedó registrada (pasa tras algunas
+  actualizaciones), «Registrar la cámara virtual» lo hace (con permiso de administrador) y vuelve
+  a intentarlo. Si aun así no aparece, se dice que se reinicie el PC.
+
 ## pack 64 — 2026.12.20
 - **Menú clásico arriba**: Archivo · Ver · Cámaras · Audio · Salida · Herramientas · Ayuda, con todo
   lo que se puede hacer en un sitio donde buscarlo (Alt + la letra subrayada abre cada uno; F10,
