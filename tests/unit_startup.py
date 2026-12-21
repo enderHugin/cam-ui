@@ -50,6 +50,7 @@ class _FakeWinReg(types.ModuleType):
 fake = _FakeWinReg()
 sys.modules["winreg"] = fake
 import camui                                                         # noqa: E402  (tras el winreg falso)
+camui.DEV_OS = "windows"   # (pack 67) lo que se prueba aquí es lo de Windows (en Linux: unit_linux_devices)
 
 # 1) nada puesto todavía -> False ------------------------------------------------------------
 assert camui.startup_get() is False

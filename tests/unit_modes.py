@@ -1,6 +1,7 @@
 import sys, time, subprocess, os, re
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import camui
+camui.DEV_OS = "windows"   # (pack 67) lo que se prueba aquí es lo de Windows (en Linux: unit_linux_devices)
 
 REAL1 = r'''[dshow @ 000001a8a1bc32c0] DirectShow video device options (from video devices)
 [dshow @ 000001a8a1bc32c0]  Pin "Capturar" (alternative pin name "0")

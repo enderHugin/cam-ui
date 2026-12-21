@@ -1,5 +1,22 @@
 # Novedades de cam-ui
 
+## pack 67 — 2026.12.21
+- **Versión para Linux** (hecha para Debian 12 con XFCE; vale también en Ubuntu, Mint…). Se instala
+  pegando en una terminal `wget -qO- https://enderhugin.github.io/cam-ui/instalar-linux.sh | bash`:
+  pide la contraseña una vez para poner ffmpeg y python3-tk, e instala cam-ui con su entrada en el
+  menú. Ya funciona: cámaras USB (con sus modos de verdad), micrófonos, mosaico, grabar, móviles y
+  cámaras de red, los controles de la cámara (con qv4l2, que se ofrece instalar), el icono de la
+  bandeja con su menú, arrancar con la sesión y que el PC no se suspenda mientras graba. Si falta
+  ffmpeg, cam-ui lo dice y ofrece instalarlo. Las grabaciones van a «Vídeos/cam-ui». Aún no en
+  Linux: la cámara virtual y la pantalla del PC.
+- En Linux también llega todo lo de la red: la cámara del móvil (iPhone, Android) con su sonido,
+  compartir la pantalla desde otro equipo (Windows, Mac, Linux), ScreenStream en Android, Larix u
+  OBS en el iPhone, otro cam-ui y las cámaras de red. Las direcciones para el móvil llevan número de
+  puerto (`https://equipo.local:8555/movil`): Linux no deja usar los puertos sin número a un usuario
+  normal.
+- Arreglado (también en Windows, lo único que cambia allí): si se entraba en pantalla completa justo
+  mientras la vista previa se reiniciaba, se quedaba pequeña en mitad de la pantalla.
+
 ## pack 66 — 2026.12.20
 - **La pantalla de este PC no salía en algunos equipos** (portátiles con dos tarjetas gráficas,
   escritorio remoto…): Windows no deja usar ahí la forma rápida de copiarla («Selected output not

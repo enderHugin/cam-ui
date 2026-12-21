@@ -2,16 +2,41 @@
 
 Página del proyecto: <https://enderhugin.github.io/cam-ui/>
 
-Mosaico de varias cámaras USB más audio L/R en un solo vídeo, para Windows.
-Interfaz Tkinter + FFmpeg (DirectShow). Un único archivo: `camui.py`.
+Mosaico de varias cámaras USB más audio L/R en un solo vídeo, para Windows y Linux.
+Interfaz Tkinter + FFmpeg (DirectShow en Windows; V4L2 y PulseAudio en Linux). Un único archivo: `camui.py`.
 
 ## Instalación rápida (Windows)
 Descarga `cam-ui-instalar.cmd` desde la página del proyecto y ábrelo: no necesitas tener Python instalado
 (prepara el suyo), descarga ffmpeg y crea accesos en el menú Inicio y el escritorio. Para quitarlo, desde
 «Aplicaciones instaladas» de Windows. El instalador lo genera [py-installer](https://github.com/enderHugin/py-installer) a partir de [`py-installer.toml`](py-installer.toml).
 
+## Instalación en Linux (Debian 12, Ubuntu, Mint…)
+En una terminal:
+
+    wget -qO- https://enderhugin.github.io/cam-ui/instalar-linux.sh | bash
+
+[`site/instalar-linux.sh`](site/instalar-linux.sh) pide la contraseña una vez para poner con apt
+`ffmpeg` y `python3-tk`, y luego ejecuta el instalador de siempre (`cam-ui-instalar.sh`, de
+py-installer) con el Python del sistema (`CAMUI_PYTHON=/usr/bin/python3`): el que se descarga uv trae un
+Tk sin Xft (fuentes de mapa de bits, sin suavizar). Queda en `~/.local/share/cam-ui`, con entrada en el
+menú de aplicaciones; para quitarlo, `bash ~/.local/share/cam-ui/uninstall.sh`. Las grabaciones van a
+`Vídeos/cam-ui`.
+
+En Linux (pack 67): cámaras V4L2 (nombres, puertos y modos se preguntan al driver), micros de PulseAudio
+(o PipeWire), mosaico, grabar, móviles y cámaras de red, «Propiedades del driver» con `qv4l2` (se ofrece
+instalarlo), icono en la bandeja (en XFCE, MATE…: X11 con python-xlib; al pulsarlo, el menú de cam-ui),
+«Arrancar con Linux» (`~/.config/autostart`) y no suspender mientras graba (`systemd-inhibit`). Aún no:
+cámara virtual (v4l2loopback) ni «Pantalla de este PC».
+
+Lo que llega por la red funciona igual que en Windows: la cámara del móvil (iPhone, Android) con su
+sonido, compartir la pantalla desde el navegador de otro equipo, ScreenStream (Android), Larix u OBS
+(iPhone, RTMP), otro cam-ui de la red y las cámaras de red. Una diferencia: Linux no deja a un usuario
+normal usar los puertos 80 y 443, así que las direcciones llevan su número (`https://equipo.local:8555/movil`
+en vez de `https://equipo.local/movil`). Puertos: 8555 (móvil, https), 8554 (en la red), 8557 (otros
+cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para la red local.
+
 ## Requisitos (instalación a mano)
-- Windows, Python 3.10+ con Tkinter.
+- Windows (o Linux, ver arriba), Python 3.10+ con Tkinter.
 - `ffmpeg.exe` junto a `camui.py` (o en la variable `CAMWIN32_FFMPEG`).
 - `pip install -r requirements.txt` (los paquetes marcados como opcionales no son obligatorios).
 

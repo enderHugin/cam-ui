@@ -9,7 +9,7 @@ name = "cam-ui"
 entry = "camui.py"
 description = "Mosaico de camaras USB con audio L/R para grabar o usar en videollamadas"
 publisher = "cam-ui"
-os = ["windows"]            # Linux y macOS todavia no
+os = ["windows", "linux"]   # macOS todavia no (Linux: mejor con site/instalar-linux.sh, ver README)
 folder = "cam-ui"           # %LOCALAPPDATA%\cam-ui y %LOCALAPPDATA%\Programs\cam-ui, como siempre
 venv = "venv"               # el instalador anterior lo llamaba asi
 env_prefix = "CAMUI"        # CAMUI_INSTALL_DIR, CAMUI_NO_LAUNCH...
@@ -17,6 +17,7 @@ issues_url = "https://github.com/enderHugin/cam-ui/issues"
 
 [icon]
 ico = "assets/cam-ui.ico"
+png = "assets/cam-ui.png"   # Linux (menú de aplicaciones)
 
 [deps]
 required = ["numpy", "pillow"]

@@ -80,12 +80,41 @@ except ImportError:          # sin Tk: solo funciona la consola (y los tests)
 HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG = os.path.join(HERE, "config.json")
 DEF_DIR = os.path.join(HERE, "Capturas")
+
+
+def _linux_videos_dir():
+    """(pack 67) En Linux, las grabaciones van a «Vídeos/cam-ui» de tu carpeta personal (la de
+    Windows, junto al programa, en Linux queda escondida en ~/.local/share)."""
+    d = ""
+    try:
+        d = subprocess.run(["xdg-user-dir", "VIDEOS"], capture_output=True, text=True,
+                           timeout=5).stdout.strip()
+    except Exception:
+        pass
+    if not d or os.path.normpath(d) == os.path.normpath(os.path.expanduser("~")):
+        d = os.path.join(os.path.expanduser("~"), "Vídeos" if os.path.isdir(
+            os.path.expanduser("~/Vídeos")) else "Videos")
+    return os.path.join(d, "cam-ui")
+
+
+if sys.platform.startswith("linux") and os.environ.get("CAMUI_TEST_HOME") is None and \
+        os.path.isfile(os.path.join(HERE, "install_info.json")):
+    DEF_DIR = _linux_videos_dir()             # (solo instalado; en las pruebas, como siempre)
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
+# (pack 67) versión para Linux: cámaras V4L2 y micros de PulseAudio (o PipeWire, que habla igual)
+# en vez de DirectShow; lo demás es el mismo programa. DEV_OS se puede cambiar en las pruebas.
+DEV_OS = os.environ.get("CAMUI_DEV_OS") or (    # (la variable, solo para las pruebas)
+    "windows" if os.name == "nt" else ("linux" if sys.platform.startswith("linux") else "other"))
+SYS_NAME = "Windows" if os.name == "nt" else "Linux"
+# las de Windows; en Linux, las DejaVu (vienen con cualquier escritorio de Debian)
+UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
+    ("Segoe UI", "Segoe UI Semibold", "normal", "Consolas") if os.name == "nt" else
+    ("DejaVu Sans", "DejaVu Sans", "bold", "DejaVu Sans Mono"))
 
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
-APP_VERSION = "2026.12.20"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 66                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_VERSION = "2026.12.21"            # ha de coincidir con el archivo VERSION del repositorio
+APP_PACK = 67                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -272,6 +301,8 @@ FFPLAY = _resolve_tool("ffplay.exe", "CAMWIN32_FFPLAY", r"C:\io\Tools\ffplay.exe
 # por una fuente real del sistema.
 PLACEHOLDER_FONT = os.path.join(os.environ.get("WINDIR", r"C:\Windows"),
                                 "Fonts", "arial.ttf").replace("\\", "/")
+if os.name != "nt" and os.path.isfile("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"):
+    PLACEHOLDER_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
 
 ASPECTS = [("16:9", 16, 9), ("4:3", 4, 3), ("3:2", 3, 2), ("5:4", 5, 4), ("1:1", 1, 1),
            ("4:5 (vertical)", 4, 5), ("9:16 (vertical)", 9, 16), ("21:9", 21, 9), ("2:1", 2, 1)]
@@ -367,15 +398,257 @@ def label_devices(devs, known=None):
             seen[n] = k
             d["label"] = "{0} #{1}".format(n, k)
             taken.add(d["label"])
-        d["spec"] = d["alt"] if (d["dup"] and d.get("alt")) else n
+        if d.get("dev"):
+            d["spec"] = d["dev"]            # Linux: /dev/videoN o el nombre de PulseAudio
+        else:
+            d["spec"] = d["alt"] if (d["dup"] and d.get("alt")) else n
     return devs
 
 
 def list_devices():
+    if DEV_OS == "linux":
+        video, audio = v4l2_list_cameras(), pulse_list_sources()
+        log.info("dispositivos: %d video (V4L2), %d audio (%s)", len(video), len(audio),
+                 audio[0]["kind"] if audio else "ninguno")
+        return label_devices(video), label_devices(audio)
     txt = _run_ffmpeg(["-list_devices", "true", "-f", "dshow", "-i", "dummy"])
     video, audio = parse_dshow_devices(txt)
     log.info("dispositivos: %d video, %d audio", len(video), len(audio))
     return label_devices(video), label_devices(audio)
+
+
+# ---- (pack 67) Linux: cámaras V4L2 -----------------------------------------------------------
+# Se preguntan al propio driver (ioctl, como v4l2-ctl), sin programas aparte: el nombre, el puerto
+# USB (para distinguir dos cámaras iguales, como el «nombre alternativo» de Windows) y los modos
+# con sus fps de verdad (ffmpeg -list_formats solo da los tamaños).
+V4L2_DEV_DIR = "/dev"
+_V4L2_FOURCC = {"MJPG": "mjpeg", "JPEG": "mjpeg", "H264": "h264", "YUYV": "yuyv422",
+                "UYVY": "uyvy422", "NV12": "nv12", "NV21": "nv21", "YU12": "yuv420p",
+                "RGB3": "rgb24", "BGR3": "bgr24", "GREY": "gray", "Y16 ": "gray16le"}
+V4L2_CAP_VIDEO_CAPTURE, V4L2_CAP_DEVICE_CAPS = 0x00000001, 0x80000000
+V4L2_BUF_TYPE_VIDEO_CAPTURE = 1
+V4L2_FRMSIZE_TYPE_DISCRETE, V4L2_FRMIVAL_TYPE_DISCRETE = 1, 1
+
+
+def _v4l2_structs():
+    import ctypes
+    u8, u32 = ctypes.c_uint8, ctypes.c_uint32
+
+    class Cap(ctypes.Structure):
+        _fields_ = [("driver", u8 * 16), ("card", u8 * 32), ("bus_info", u8 * 32),
+                    ("version", u32), ("capabilities", u32), ("device_caps", u32),
+                    ("reserved", u32 * 3)]
+
+    class FmtDesc(ctypes.Structure):
+        _fields_ = [("index", u32), ("type", u32), ("flags", u32), ("description", u8 * 32),
+                    ("pixelformat", u32), ("mbus_code", u32), ("reserved", u32 * 3)]
+
+    class FrmSize(ctypes.Structure):      # u: discreto (ancho, alto) o por pasos (6 valores)
+        _fields_ = [("index", u32), ("pixel_format", u32), ("type", u32), ("u", u32 * 6),
+                    ("reserved", u32 * 2)]
+
+    class FrmIval(ctypes.Structure):      # u: discreto (num, den) o por pasos (mín, máx, paso)
+        _fields_ = [("index", u32), ("pixel_format", u32), ("width", u32), ("height", u32),
+                    ("type", u32), ("u", u32 * 6), ("reserved", u32 * 2)]
+
+    def ioc(d, nr, st):
+        return (d << 30) | (ctypes.sizeof(st) << 16) | (ord("V") << 8) | nr
+    return {"Cap": Cap, "FmtDesc": FmtDesc, "FrmSize": FrmSize, "FrmIval": FrmIval,
+            "QUERYCAP": ioc(2, 0, Cap), "ENUM_FMT": ioc(3, 2, FmtDesc),
+            "ENUM_FRAMESIZES": ioc(3, 74, FrmSize), "ENUM_FRAMEINTERVALS": ioc(3, 75, FrmIval)}
+
+
+_V4L2 = {}
+
+
+def _v4l2():
+    if not _V4L2:
+        _V4L2.update(_v4l2_structs())
+    return _V4L2
+
+
+def _v4l2_ioctl(fd, req, st):
+    """ioctl que rellena la estructura; False si el driver dice que no (fin de una lista...)."""
+    import fcntl
+    try:
+        fcntl.ioctl(fd, req, st, True)
+        return True
+    except OSError:
+        return False
+
+
+def _cstr(arr):
+    return bytes(arr).split(b"\0", 1)[0].decode("utf-8", "replace").strip()
+
+
+def _v4l2_card_name(card):
+    """«HP Truevision HD: HP Truevision» (uvcvideo repite el nombre, cortado) -> «HP
+    Truevision HD»."""
+    if ":" in card:
+        a, b = card.split(":", 1)
+        a, b = a.strip(), b.strip()
+        if a and (not b or a.startswith(b) or b.startswith(a)):
+            return a
+    return card
+
+
+def _v4l2_nodes():
+    try:
+        names = [n for n in os.listdir(V4L2_DEV_DIR) if re.fullmatch(r"video\d+", n)]
+    except OSError:
+        return []
+    return [os.path.join(V4L2_DEV_DIR, n) for n in sorted(names, key=lambda n: int(n[5:]))]
+
+
+def v4l2_query(path):
+    """{name, alt (puerto), caps} de un /dev/videoN, o None si no se deja abrir."""
+    V = _v4l2()
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+    except OSError as e:
+        log.info("V4L2: %s no se deja abrir: %s", path, e)
+        return None
+    try:
+        cap = V["Cap"]()
+        if not _v4l2_ioctl(fd, V["QUERYCAP"], cap):
+            return None
+        caps = cap.device_caps if cap.capabilities & V4L2_CAP_DEVICE_CAPS else cap.capabilities
+        fmt = V["FmtDesc"]()
+        fmt.index, fmt.type = 0, V4L2_BUF_TYPE_VIDEO_CAPTURE
+        has_fmt = _v4l2_ioctl(fd, V["ENUM_FMT"], fmt)
+        return {"name": _v4l2_card_name(_cstr(cap.card)) or os.path.basename(path),
+                "alt": _cstr(cap.bus_info) or None, "driver": _cstr(cap.driver),
+                "capture": bool(caps & V4L2_CAP_VIDEO_CAPTURE) and has_fmt}
+    finally:
+        os.close(fd)
+
+
+def v4l2_list_cameras():
+    """[{name, alt, dev}] de las cámaras (los /dev/videoN que dan imagen: una webcam USB crea
+    también otro de «metadatos», que no). dev es lo que se le pasa a ffmpeg."""
+    out = []
+    for path in _v4l2_nodes():
+        q = v4l2_query(path)
+        if q and q["capture"]:
+            out.append({"name": q["name"], "alt": q["alt"] or path, "dev": path})
+    return out
+
+
+def v4l2_list_modes(path):
+    """Modos «WxH @ F fps [formato]» de una cámara V4L2, como parse_camera_modes los de
+    DirectShow."""
+    V = _v4l2()
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+    except OSError as e:
+        log.info("V4L2: %s no se deja abrir para ver sus modos: %s", path, e)
+        return []
+    modes = []
+
+    def add(w, h, fps, codec):
+        sm = "{0}x{1} @ {2:g} fps [{3}]".format(w, h, round(fps, 2), codec)
+        if sm not in modes:
+            modes.append(sm)
+    try:
+        for i in range(64):
+            fmt = V["FmtDesc"]()
+            fmt.index, fmt.type = i, V4L2_BUF_TYPE_VIDEO_CAPTURE
+            if not _v4l2_ioctl(fd, V["ENUM_FMT"], fmt):
+                break
+            fourcc = fmt.pixelformat.to_bytes(4, "little").decode("latin-1")
+            codec = _V4L2_FOURCC.get(fourcc)
+            if not codec:
+                continue
+            sizes, ranged = [], False
+            for j in range(256):
+                fs = V["FrmSize"]()
+                fs.index, fs.pixel_format = j, fmt.pixelformat
+                if not _v4l2_ioctl(fd, V["ENUM_FRAMESIZES"], fs):
+                    break
+                if fs.type == V4L2_FRMSIZE_TYPE_DISCRETE:
+                    sizes.append((fs.u[0], fs.u[1]))
+                else:                       # por pasos: los tamaños habituales que caben
+                    minw, maxw, _sw, minh, maxh, _sh = fs.u[:6]
+                    sizes += [(w, h) for (w, h) in STD_SIZES if minw <= w <= maxw and minh <= h <= maxh]
+                    ranged = True
+                    break
+            for (w, h) in sizes:
+                fpss = []
+                for k in range(64):
+                    fi = V["FrmIval"]()
+                    fi.index, fi.pixel_format, fi.width, fi.height = k, fmt.pixelformat, w, h
+                    if not _v4l2_ioctl(fd, V["ENUM_FRAMEINTERVALS"], fi):
+                        break
+                    if fi.type == V4L2_FRMIVAL_TYPE_DISCRETE:
+                        if fi.u[0]:
+                            fpss.append(fi.u[1] / float(fi.u[0]))
+                    else:                   # intervalo mín..máx: fps máx..mín
+                        lo = fi.u[2] and fi.u[3] / float(fi.u[2]) or 0
+                        hi = fi.u[0] and fi.u[1] / float(fi.u[0]) or 0
+                        if hi > 0:
+                            fpss += _fps_steps(lo, hi)
+                        break
+                for f in (fpss[:3] if ranged else fpss) or [30]:      # (como en DirectShow)
+                    if f > 0:
+                        add(w, h, f, codec)
+    finally:
+        os.close(fd)
+    return sort_modes(modes)
+
+
+# ---- (pack 67) Linux: micros de PulseAudio (también los da PipeWire, el de Debian 13) ---------
+_PULSE_SRC_RE = re.compile(r"^\s*(\*)?\s*(\S+)\s+\[(.*)\](?:\s+\(.*\))?\s*$")
+
+
+def parse_pulse_sources(txt):
+    """[{name, alt, dev, default}] de «ffmpeg -sources pulse», sin los «Monitor of ...» (el
+    sonido que sale por los altavoces, no un micro). El predeterminado del sistema, primero."""
+    out = []
+    started = False
+    for line in (txt or "").splitlines():
+        if "Auto-detected sources" in line:
+            started = True
+            continue
+        if not started:
+            continue
+        m = _PULSE_SRC_RE.match(line)
+        if not m or m.group(2).endswith(".monitor"):
+            continue
+        out.append({"name": m.group(3).strip() or m.group(2), "alt": m.group(2), "dev": m.group(2),
+                    "default": bool(m.group(1)), "kind": "pulse"})
+    out.sort(key=lambda d: not d["default"])
+    return out
+
+
+def pulse_list_sources():
+    if not ffmpeg_available():
+        return []                         # sin ffmpeg aún (se ofrece instalarlo): luego se mira
+    src = parse_pulse_sources(_run_ffmpeg(["-sources", "pulse"]))
+    if src:
+        return src
+    # sin PulseAudio (o un ffmpeg sin él): el micro por defecto de ALSA
+    log.info("sin micros de PulseAudio: se ofrece el «default» de ALSA")
+    return [{"name": "Micrófono (ALSA)", "alt": "alsa:default", "dev": "alsa:default",
+             "default": True, "kind": "alsa"}]
+
+
+def _linux_input(kind, spec, opt=None):
+    if kind == "video":
+        return ["-f", "v4l2"] + v4l2_capture_args(opt) + ["-i", spec]
+    if spec.startswith("alsa:"):
+        return ["-f", "alsa", "-i", spec[5:] or "default"]
+    buf = 50 if opt is None else int(opt)
+    # fragment_size en bytes (48 kHz, 2 canales, 16 bits): como audio_buffer_size en DirectShow
+    return (["-f", "pulse"] + (["-fragment_size", str(192 * buf)] if buf > 0 else []) +
+            ["-i", spec])
+
+
+def v4l2_capture_args(mode):
+    m = _MODE_PARSE.match(mode or "")
+    if not m:
+        return []
+    size, fps, codec = m.groups()
+    return ["-input_format", codec, "-video_size", size, "-framerate", fps]
 
 
 def list_video_pygrabber():
@@ -434,6 +707,10 @@ def parse_camera_modes(txt):
                 if sm not in modes:
                     modes.append(sm)
 
+    return sort_modes(modes)
+
+
+def sort_modes(modes):
     def key(sm):
         mm = _MODE_PARSE.match(sm)
         w, h = (int(x) for x in mm.group(1).split("x"))
@@ -450,6 +727,8 @@ def mode_key(mode):
 def list_camera_modes(spec):
     if _is_net_spec(spec) or _is_screen_spec(spec):
         return []                          # una URL o una pantalla no anuncian modos DirectShow
+    if DEV_OS == "linux":
+        return v4l2_list_modes(spec)
     return parse_camera_modes(_run_ffmpeg(["-list_options", "true", "-f", "dshow",
                                            "-i", "video=" + spec]))
 
@@ -1230,8 +1509,12 @@ def _dshow_input(kind, spec, opt=None, timeout_us=None):
             return _net_video_input(spec, opt, timeout_us)
         if _is_screen_spec(spec):
             return _screen_input(spec)
+        if DEV_OS == "linux":
+            return _linux_input("video", spec, opt)
         return (["-f", "dshow", "-rtbufsize", "512M"] + capture_args(opt) +
                 ["-i", "video=" + spec])
+    if DEV_OS == "linux":
+        return _linux_input("audio", spec, opt)
     buf = 50 if opt is None else int(opt)
     return (["-f", "dshow", "-rtbufsize", "64M"] +
             (["-audio_buffer_size", str(buf)] if buf > 0 else []) + ["-i", "audio=" + spec])
@@ -3806,7 +4089,8 @@ def _popen_big(cmd):
 BUSY_PAT = re.compile(r"could not run graph|already in use|device or resource busy|"
                       r"i/o error|could not (?:open|find)|error opening input|"
                       r"cannot open|permission denied", re.I)
-MODE_ERR_PAT = re.compile(r"could not set (?:video|audio) options", re.I)
+MODE_ERR_PAT = re.compile(r"could not set (?:video|audio) options|"
+                          r"cannot find a proper format for codec", re.I)   # (V4L2)
 BUSY_WAITS = (0.8, 1.5, 2.5, 3.5)     # pausa entre intentos (los USB tardan en soltar la cámara)
 RELEASE_GAP = 1.0                      # mínimo entre cerrar ffmpeg y volver a abrir las cámaras
 # FFmpegEngine.start() solo espera 1.6s a que ffmpeg NO se caiga para darlo por arrancado (ver
@@ -3846,7 +4130,19 @@ def kill_pid(pid):
 def failing_spec(text):
     """Dispositivo de vídeo/audio que ffmpeg no pudo abrir, a partir de su mensaje de error."""
     m = re.findall(r"Error opening input file (video|audio)=(.+?)\.\s*$", text or "", re.M)
-    return (m[-1][0], m[-1][1].strip()) if m else (None, None)
+    if m:
+        return m[-1][0], m[-1][1].strip()
+    # (pack 67) Linux: «Error opening input file /dev/video0.» (o, en ffmpeg 5, «/dev/video0:
+    # Device or resource busy»); un micro de PulseAudio va por su nombre, sin prefijo
+    m = re.findall(r"(?:Error opening input file (/dev/video\d+)\.\s*$|^(/dev/video\d+): \S)",
+                   text or "", re.M)
+    if m:
+        return "video", (m[-1][0] or m[-1][1])
+    m = re.findall(r"Error opening input file ((?:alsa_input|bluez_input|alsa:)\S*?)\.\s*$",
+                   text or "", re.M)
+    if m:
+        return "audio", m[-1]
+    return None, None
 
 
 def failing_net_spec(text):
@@ -9288,15 +9584,15 @@ class AboutDialog:
         import tkinter.font as tkfont
         # fuentes en píxeles (tamaño negativo): la tarjeta no se desborda con la escala de Windows
         self._fonts = {
-            "mono": tkfont.Font(family="Consolas", size=-13, weight="bold"),
-            "mono_s": tkfont.Font(family="Consolas", size=-11),
-            "title": tkfont.Font(family="Segoe UI Semibold", size=-35),
-            "tag": tkfont.Font(family="Segoe UI", size=-15),
-            "chip": tkfont.Font(family="Consolas", size=-12, weight="bold"),
-            "ask": tkfont.Font(family="Segoe UI Semibold", size=-15),
-            "btn": tkfont.Font(family="Segoe UI Semibold", size=-17),
-            "small": tkfont.Font(family="Segoe UI", size=-12),
-            "x": tkfont.Font(family="Segoe UI", size=-17, weight="bold"),
+            "mono": tkfont.Font(family=MONO_FONT, size=-13, weight="bold"),
+            "mono_s": tkfont.Font(family=MONO_FONT, size=-11),
+            "title": tkfont.Font(family=UI_FONT_SEMI, size=-35, weight=SEMI_WEIGHT),
+            "tag": tkfont.Font(family=UI_FONT, size=-15),
+            "chip": tkfont.Font(family=MONO_FONT, size=-12, weight="bold"),
+            "ask": tkfont.Font(family=UI_FONT_SEMI, size=-15, weight=SEMI_WEIGHT),
+            "btn": tkfont.Font(family=UI_FONT_SEMI, size=-17, weight=SEMI_WEIGHT),
+            "small": tkfont.Font(family=UI_FONT, size=-12),
+            "x": tkfont.Font(family=UI_FONT, size=-17, weight="bold"),
         }
         cv = self.cv = tk.Canvas(top, width=self.W, height=self.H, bg=key, highlightthickness=0, bd=0)
         cv.pack()
@@ -9682,10 +9978,78 @@ def _startup_cmd():
     return '"{0}" "{1}"'.format(exe, APP_FILE)
 
 
+def _autostart_file():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return os.path.join(base, "autostart", STARTUP_NAME + ".desktop")
+
+
+def _autostart_exec():
+    return '"{0}" "{1}"'.format(sys.executable or "python3", APP_FILE)
+
+
+def ffmpeg_available(ff=None):
+    ff = ff or FFMPEG
+    return bool(os.path.isfile(ff) or shutil.which(ff))
+
+
+def apt_install_cmd(pkgs):
+    """(pack 67) La orden de Debian para instalar esos paquetes (para copiarla a mano)."""
+    return "sudo apt install " + " ".join(pkgs)
+
+
+def linux_terminal():
+    for t in ("x-terminal-emulator", "xfce4-terminal", "gnome-terminal", "konsole", "mate-terminal",
+              "lxterminal", "xterm"):
+        if shutil.which(t):
+            return t
+    return None
+
+
+def start_apt_install(pkgs):
+    """Lanza la instalación de paquetes de Debian: con la ventana de contraseña del escritorio
+    (pkexec) si la hay; si no, en una terminal (sudo, o su si tu usuario no es administrador). No
+    espera: quien llama comprueba él mismo si ya está (cada segundo). (True, cómo) o (False, por qué)."""
+    pk = " ".join(pkgs)
+    if shutil.which("pkexec"):
+        try:
+            subprocess.Popen(["pkexec", "apt-get", "install", "-y"] + list(pkgs),
+                             stdin=subprocess.DEVNULL, start_new_session=True)
+            return True, "pkexec"
+        except Exception as e:
+            log.info("pkexec: %r", e)
+    t = linux_terminal()
+    if not t:
+        return False, "no hay terminal"
+    script = ('echo "cam-ui: instalando {0}"; echo; '
+              'if sudo -n true 2>/dev/null || id -nG | grep -qw -e sudo -e admin -e wheel; then '
+              'sudo apt-get install -y {0}; '
+              'else echo "(contraseña de root)"; su -c "apt-get install -y {0}"; fi; '
+              'echo; echo "Listo. Pulsa Intro para cerrar."; read x').format(pk)
+    args = [t, "--disable-server", "-x", "sh", "-c", script] if t == "xfce4-terminal" else \
+        ([t, "--", "sh", "-c", script] if t == "gnome-terminal" else [t, "-e", "sh", "-c", script])
+    try:
+        subprocess.Popen(args, stdin=subprocess.DEVNULL, start_new_session=True)
+        return True, t
+    except Exception as e:
+        return False, repr(e)
+
+
+def startup_supported():
+    return DEV_OS in ("windows", "linux")
+
+
 def startup_get():
     """True si cam-ui está puesto para iniciarse con Windows y, además, apunta a este mismo
     archivo (si se movió o se reinstaló en otra carpeta, cuenta como que no está puesto: al
-    activarlo se corrige solo)."""
+    activarlo se corrige solo). En Linux (pack 67), su .desktop en ~/.config/autostart."""
+    if DEV_OS != "windows":
+        try:
+            with open(_autostart_file(), encoding="utf-8") as f:
+                txt = f.read()
+            return ("Exec=" + _autostart_exec()) in txt.splitlines() and \
+                "Hidden=true" not in txt
+        except OSError:
+            return False
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_KEY) as k:
@@ -9696,7 +10060,23 @@ def startup_get():
 
 
 def startup_set(on):
-    """Activa o desactiva el inicio con Windows. Devuelve (ok, error)."""
+    """Activa o desactiva el inicio con Windows (o con la sesión, en Linux). (ok, error)."""
+    if DEV_OS != "windows":
+        path = _autostart_file()
+        try:
+            if on:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("[Desktop Entry]\nType=Application\nName=cam-ui\n"
+                            "Comment=Mosaico de cámaras\nExec={0}\nPath={1}\nIcon={2}\n"
+                            "Terminal=false\nX-GNOME-Autostart-enabled=true\n".format(
+                                _autostart_exec(), os.path.dirname(APP_FILE),
+                                os.path.join(os.path.dirname(APP_FILE), "icon.png")))
+            elif os.path.exists(path):
+                os.remove(path)
+            return True, ""
+        except OSError as e:
+            return False, str(e)
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_KEY, 0, winreg.KEY_SET_VALUE) as k:
@@ -9710,6 +10090,55 @@ def startup_set(on):
         return True, ""
     except Exception as e:
         return False, str(e)
+
+
+def _has_module(name):
+    import importlib.util
+    try:
+        return importlib.util.find_spec(name) is not None
+    except Exception:
+        return False
+
+
+def import_pystray():
+    """pystray o None. (pack 67) En Linux elige él cómo dibujar el icono (AppIndicator, GTK o
+    X11 a pelo); si lo primero falla con algo que no es «no está» (un gi sin Gtk), se queda sin
+    ninguno: entonces, X11 (python-xlib), que vale en XFCE, MATE, Cinnamon..."""
+    try:
+        import pystray
+        return pystray
+    except Exception as e:
+        if os.name == "nt" or os.environ.get("PYSTRAY_BACKEND"):
+            log.info("pystray no disponible: %r", e)
+            return None
+        log.info("pystray: %r; se prueba con X11", e)
+    for k in [k for k in sys.modules if k == "pystray" or k.startswith("pystray.")]:
+        del sys.modules[k]
+    os.environ["PYSTRAY_BACKEND"] = "xorg"
+    try:
+        import pystray
+        return pystray
+    except Exception as e:
+        log.info("pystray (X11) no disponible: %r", e)
+        return None
+
+
+def x11_tray_present():
+    """(Linux, X11) ¿Hay una bandeja del sistema (el «área de notificación» del panel de XFCE,
+    MATE...)? True / False, o None si no se puede saber."""
+    try:
+        from Xlib import display
+    except Exception:
+        return None
+    try:
+        d = display.Display()
+        try:
+            o = d.get_selection_owner(d.intern_atom("_NET_SYSTEM_TRAY_S%d" % d.get_default_screen()))
+            return bool(getattr(o, "id", o))
+        finally:
+            d.close()
+    except Exception:
+        return None
 
 
 def pip_install(pkg, timeout=240):
@@ -9945,7 +10374,7 @@ class PhoneCamQrDialog:
         top.bind("<Destroy>", lambda e: setattr(self, "alive", False) if e.widget is top else None)
         frm = ttk.Frame(top, padding=16)
         frm.pack()
-        ttk.Label(frm, text="Un móvil está esperando", font=("Segoe UI", 12, "bold")).pack()
+        ttk.Label(frm, text="Un móvil está esperando", font=(UI_FONT, 12, "bold")).pack()
         if photo is not None:
             ttk.Label(frm, image=photo).pack(pady=(10, 10))
         else:
@@ -10034,7 +10463,7 @@ class SyncDialog:
         frm = ttk.Frame(top, padding=16)
         frm.pack(fill="both")
         ttk.Label(frm, text="Sincronizar sonido y cámaras",
-                  font=("Segoe UI", 12, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
+                  font=(UI_FONT, 12, "bold")).grid(row=0, column=0, columnspan=2, sticky="w")
         left = ttk.Frame(frm)
         left.grid(row=1, column=0, sticky="n", pady=(10, 0))
         if photo is not None:
@@ -10058,7 +10487,7 @@ class SyncDialog:
                 row=1, column=1, sticky="nw", padx=(16, 0),
                                                     pady=(10, 0))
         self.lbl_state = ttk.Label(frm, text="", wraplength=560, justify="left",
-                                   font=("Segoe UI", 10, "bold"))
+                                   font=(UI_FONT, 10, "bold"))
         self.lbl_state.grid(row=2, column=0, columnspan=2, sticky="w", pady=(14, 0))
         # el mapa: cuántos faltan, y cada aparato en una línea de tiempo (ver set_devices)
         self.cv = tk.Canvas(frm, width=560, height=40, bg=PANEL2, highlightthickness=0)
@@ -10111,7 +10540,7 @@ class SyncDialog:
         head, cap = sync_devs_text(d)
         self.devs_head = head
         W = int(c.cget("width"))
-        f, fb = ("Segoe UI", 9), ("Segoe UI", 10, "bold")
+        f, fb = (UI_FONT, 9), (UI_FONT, 10, "bold")
         left = sum(1 for r in rows if r.get("st") != "ok")
         c.create_text(10, 8, anchor="nw", text=head, font=fb,
                       fill=OK_GREEN if rows and not left else (WARN if d.get("phase") == "directo"
@@ -10155,7 +10584,7 @@ class SyncDialog:
             mark, col = {"ok": ("✓", OK_GREEN), "falta": ("falta", WARN),
                          "no": ("no se vio", MUTED), "sonido": ("", ACC)}.get(st, ("", MUTED))
             c.create_text(X0 - 12, yy, anchor="e", text=mark, fill=col,
-                          font=("Segoe UI", 11, "bold") if st == "ok" else f)
+                          font=(UI_FONT, 11, "bold") if st == "ok" else f)
             c.create_line(X0, yy, X1, yy, fill=LINE)
             if ms is None:
                 continue
@@ -10429,7 +10858,7 @@ class CamColorDialog:
         frm = ttk.Frame(top, padding=12)
         frm.pack(fill="both")
         ttk.Label(frm, text="Color de «{0}»".format(lab[:40]),
-                  font=("Segoe UI", 11, "bold")).grid(row=0, column=0, columnspan=3, sticky="w",
+                  font=(UI_FONT, 11, "bold")).grid(row=0, column=0, columnspan=3, sticky="w",
                                                      pady=(0, 6))
         self.sc, self.lbl = {}, {}
         for r, (key, txt) in enumerate(COLOR_LABELS, start=1):
@@ -10518,7 +10947,7 @@ class AvSyncDialog:
         top.bind("<Escape>", lambda e: self.close())
         frm = ttk.Frame(top, padding=14)
         frm.pack(fill="both")
-        ttk.Label(frm, text="Sincronía audio ↔ vídeo", font=("Segoe UI", 12, "bold")).grid(
+        ttk.Label(frm, text="Sincronía audio ↔ vídeo", font=(UI_FONT, 12, "bold")).grid(
             row=0, column=0, columnspan=3, sticky="w", pady=(0, 8))
         ttk.Label(frm, text="Ajuste A/V ms").grid(row=1, column=0, sticky="w", pady=4)
         self.sp_av = ttk.Spinbox(frm, from_=-SYNC_LIMIT_MS, to=SYNC_LIMIT_MS, increment=10,
@@ -10592,7 +11021,7 @@ class PhoneCamCertDialog:
         frm = ttk.Frame(top, padding=16)
         frm.pack()
         ttk.Label(frm, text="Solo hace falta en iPhone/iPad",
-                 font=("Segoe UI", 12, "bold")).pack()
+                 font=(UI_FONT, 12, "bold")).pack()
         if photo is not None:
             ttk.Label(frm, image=photo).pack(pady=(10, 10))
         else:
@@ -10816,7 +11245,9 @@ class KeepAwake:
             return
         k = self._kernel32()
         if k is None:
-            self.on = want                # fuera de Windows: nada que pedir
+            if os.name != "nt" and self._api is None:
+                self._linux_set(want)     # (pack 67) Linux: systemd-inhibit
+            self.on = want
             return
         try:
             if want:
@@ -10847,6 +11278,45 @@ class KeepAwake:
         except Exception:
             log.exception("petición de energía (no suspender)")
         self.on = want
+
+    def _linux_set(self, want):
+        """Linux: un «systemd-inhibit ... sleep infinity» mientras haga falta (lo respetan
+        XFCE, GNOME, KDE...; «systemd-inhibit --list» lo muestra con su motivo)."""
+        p = getattr(self, "_inhib", None)
+        if want and p is None:
+            exe = shutil.which("systemd-inhibit")
+            if not exe:
+                return
+            try:
+                p = subprocess.Popen(
+                    [exe, "--what=sleep:idle", "--who=cam-ui", "--why=" + self.REASON,
+                     "--mode=block", "sleep", "infinity"], stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                self._inhib = p
+                self.how = "systemd-inhibit"
+
+                def check():                 # (sin systemd: «Failed to inhibit»): no hay bloqueo
+                    try:
+                        p.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        log.info("el equipo no se suspenderá mientras cam-ui esté en marcha "
+                                 "(systemd-inhibit)")
+                        return
+                    log.warning("no se pudo pedir que no se suspenda el equipo: %s",
+                                (p.stderr.read() or b"").decode("utf-8", "replace").strip()[-200:])
+                    if self._inhib is p:
+                        self._inhib, self.how = None, ""
+                threading.Thread(target=check, daemon=True, name="no-suspender").start()
+            except Exception as e:
+                log.warning("systemd-inhibit: %r", e)
+        elif not want and p is not None:
+            try:
+                p.terminate()
+                p.wait(timeout=3)
+            except Exception:
+                pass
+            self._inhib, self.how = None, ""
+            log.info("el equipo ya puede suspenderse (cam-ui sin nada en marcha)")
 
     def close(self):
         self.set(False)
@@ -10913,7 +11383,16 @@ class CamApp:
         self._arm_watchdog(force=True)
         log.info("init: inicio")
         root.report_callback_exception = self._cb_exception
-        root.title("CamWin32 · cámaras / multivista")
+        root.title(("CamWin32" if os.name == "nt" else "cam-ui") + " · cámaras / multivista")
+        if os.name != "nt":                   # (Linux) el icono de la ventana y de la barra de tareas
+            try:
+                from PIL import ImageTk
+                png = os.path.join(os.path.dirname(APP_FILE), "icon.png")   # (lo deja el instalador)
+                im = Image.open(png) if os.path.isfile(png) else make_tray_image(False, 128)
+                self._win_icon = ImageTk.PhotoImage(im)
+                root.iconphoto(True, self._win_icon)
+            except Exception as e:
+                log.info("icono de la ventana: %r", e)
         root.configure(bg=BG)
         root.minsize(*MIN_FULL)
         self.eng = FFmpegEngine()
@@ -11065,6 +11544,9 @@ class CamApp:
         self._restore_geo()
         log.info("init: interfaz construida (modo %s)", self.mode)
         self._loading = False
+        if DEV_OS == "linux" and not ffmpeg_available(self.eng.ffmpeg):
+            log.warning("no hay ffmpeg (%s): se ofrece instalarlo", self.eng.ffmpeg)
+            root.after(500, self._linux_need_ffmpeg)
         self._refresh_devices(first=True)
         log.info("init: busqueda de dispositivos lanzada")
         root.protocol("WM_DELETE_WINDOW", self.on_close)
@@ -11478,9 +11960,8 @@ class CamApp:
     def _tray_start(self):
         if self._tray is not None:
             return True
-        try:
-            import pystray
-        except Exception:
+        pystray = import_pystray()
+        if pystray is None:
             return False
         app = self
 
@@ -11500,23 +11981,82 @@ class CamApp:
             pystray.MenuItem("En la red", post("ip"), checked=lambda item: app.ipout_on),
             pystray.MenuItem("Abrir en VLC (Chromecast)", post("vlc"),
                              enabled=lambda item: app.ipout_on),
-            pystray.MenuItem("Iniciar con Windows", post("startup"),
+            pystray.MenuItem("Iniciar con " + SYS_NAME, post("startup"),
                              checked=lambda item: app.startup_on),
             pystray.MenuItem("Reiniciar cámaras (pánico)", post("panic")),
             pystray.MenuItem("Buscar actualizaciones...", post("update")),
             pystray.MenuItem("Salir", post("quit")))
+        bare = not getattr(pystray.Icon, "HAS_MENU", True)
+        if bare:
+            # (pack 67) Linux sin GTK (XFCE...): pystray solo pone el icono; al pulsarlo, el menú
+            # es uno de Tk con lo mismo (_tray_popup)
+            if x11_tray_present() is False:
+                self._tray_none = True          # (aún) no hay bandeja: ver _tray_boot
+                return False
+            self._tray_none = False
+            menu = pystray.Menu(pystray.MenuItem("Menú", post("menu"), default=True, visible=False))
         try:
-            icon = pystray.Icon("camwin32", make_tray_image(False), "CamWin32", menu)
-            try:
-                icon.run_detached()
-            except Exception:
-                threading.Thread(target=icon.run, daemon=True).start()
+            icon = pystray.Icon("camwin32", make_tray_image(False), "CamWin32" if os.name == "nt"
+                                else "cam-ui", menu)
+            if bare:
+                # pystray (0.19) en X11 no pide a X que le avise de los clics: sin esto, pulsar el
+                # icono no hacía nada
+                try:
+                    from Xlib import X
+                    icon._window.change_attributes(
+                        event_mask=X.ExposureMask | X.StructureNotifyMask | X.ButtonPressMask)
+                    icon._display.flush()
+                except Exception as e:
+                    log.info("bandeja: no se pudo pedir los clics: %r", e)
+                # (su hilo no debe impedir que el programa se cierre)
+                threading.Thread(target=icon.run, daemon=True, name="bandeja").start()
+            else:
+                try:
+                    icon.run_detached()
+                except Exception:
+                    threading.Thread(target=icon.run, daemon=True).start()
         except Exception:
             log.warning("no se pudo crear el icono de la bandeja:\n%s", traceback.format_exc())
             return False
         self._tray = icon
         log.info("icono de bandeja activo")
         return True
+
+    def _tray_popup(self):
+        """(Linux, bandeja sin menú propio) el menú de la bandeja, de Tk, junto al ratón."""
+        old = getattr(self, "_tray_menu", None)
+        if old is not None:
+            try:
+                old.destroy()
+            except Exception:
+                pass
+        m = tk.Menu(self.root, tearoff=0)
+        self._tray_menu = m
+        q = self._tray_q
+        m.add_command(label="Mostrar cam-ui", command=lambda: q.append(("show", None)))
+        self._tray_mode = tk.StringVar(value=self.mode)
+        for md in ("normal", "compact", "mini", "fullscreen"):
+            m.add_radiobutton(label=MODE_NAMES[md], value=md, variable=self._tray_mode,
+                              command=lambda md=md: q.append(("mode", md)))
+        m.add_separator()
+        m.add_command(label="■  Parar grabación" if self.recording else "●  Grabar",
+                      command=lambda: q.append(("rec", None)))
+        self._tray_vars = [tk.BooleanVar(value=self.ipout_on), tk.BooleanVar(value=self.startup_on)]
+        m.add_checkbutton(label="En la red", variable=self._tray_vars[0],
+                          command=lambda: q.append(("ip", None)))
+        m.add_command(label="Abrir en VLC (Chromecast)", command=lambda: q.append(("vlc", None)),
+                      state="normal" if self.ipout_on else "disabled")
+        if startup_supported():
+            m.add_checkbutton(label="Iniciar con " + SYS_NAME, variable=self._tray_vars[1],
+                              command=lambda: q.append(("startup", None)))
+        m.add_command(label="Reiniciar cámaras (pánico)", command=lambda: q.append(("panic", None)))
+        m.add_command(label="Buscar actualizaciones...", command=lambda: q.append(("update", None)))
+        m.add_command(label="Salir", command=lambda: q.append(("quit", None)))
+        x, y = self.root.winfo_pointerxy()
+        try:
+            m.tk_popup(x, y)
+        finally:
+            m.grab_release()
 
     def _tray_title(self):
         """Texto del icono de la bandeja: en Windows se ve como el «tooltip» al dejar el ratón
@@ -11547,16 +12087,16 @@ class CamApp:
             log.warning("bandeja: %r", sys.exc_info()[1])
 
     def toggle_startup(self):
-        """Pone o quita cam-ui del inicio de Windows (solo desde el menú de la bandeja)."""
+        """Pone o quita cam-ui del inicio de Windows (o de la sesión, en Linux)."""
         want = not self.startup_on
         ok, err = startup_set(want)
         if ok:
             self.startup_on = want
-            self._set_status("Se iniciará con Windows." if want
-                             else "Ya no se inicia con Windows.")
+            self._set_status("Se iniciará con {0}.".format(SYS_NAME) if want
+                             else "Ya no se inicia con {0}.".format(SYS_NAME))
         else:
-            log.warning("inicio con Windows: no se pudo cambiar: %s", err)
-            self._set_status("No se pudo cambiar el inicio con Windows: {0}".format(err[-200:]))
+            log.warning("inicio con %s: no se pudo cambiar: %s", SYS_NAME, err)
+            self._set_status("No se pudo cambiar el inicio con {0}: {1}".format(SYS_NAME, err[-200:]))
         self._tray_update(menu=True)
 
     def _tray_boot(self, force=False):
@@ -11564,6 +12104,16 @@ class CamApp:
         if self._tray_start():
             if force:
                 self._set_status("El icono de la bandeja ya está activo.")
+            return
+        if getattr(self, "_tray_none", False):
+            # (Linux) el escritorio no tiene bandeja, o aún no: al entrar en la sesión cam-ui puede
+            # arrancar antes que el panel. Se vuelve a mirar durante un minuto.
+            n = getattr(self, "_tray_tries", 0)
+            if force:
+                self._set_status("Este escritorio no tiene bandeja del sistema (área de notificación).")
+            elif n < 12:
+                self._tray_tries = n + 1
+                self.root.after(5000, self._tray_boot)
             return
         if self._tray_asked and not force:
             return
@@ -11579,6 +12129,8 @@ class CamApp:
 
             def run():
                 ok, msg = pip_install("pystray")
+                if ok and os.name != "nt" and not _has_module("Xlib"):
+                    ok, msg = pip_install("python-xlib")     # (Linux) lo que usa pystray en X11
                 self._tray_q.append(("installed", (ok, msg)))
             threading.Thread(target=run, daemon=True).start()
 
@@ -11611,6 +12163,8 @@ class CamApp:
                     self._open_in_vlc()
                 elif cmd == "startup":
                     self.toggle_startup()
+                elif cmd == "menu":
+                    self._tray_popup()
                 elif cmd == "vcam_installed":
                     ok, msg = arg
                     if ok:
@@ -11880,6 +12434,18 @@ class CamApp:
     # ------------------------------------------------------------ tema
     def _apply_theme(self):
         r = self.root
+        if os.name != "nt":
+            # (pack 67) Linux: DejaVu Sans, a 8 (más ancha que la Segoe UI 9 de Windows: a 9 no cabían
+            # los botones), en vez de la «sans» del sistema, que puede ser cualquiera
+            from tkinter import font as tkfont
+            for n, sz in (("TkDefaultFont", 8), ("TkTextFont", 8), ("TkMenuFont", 9),
+                          ("TkHeadingFont", 8), ("TkCaptionFont", 9), ("TkIconFont", 8),
+                          ("TkSmallCaptionFont", 8), ("TkTooltipFont", 8), ("TkFixedFont", 9)):
+                try:
+                    tkfont.nametofont(n).configure(family=MONO_FONT if n == "TkFixedFont" else UI_FONT,
+                                                   size=sz)
+                except Exception:
+                    pass
         st = ttk.Style(r)
         try:
             st.theme_use("clam")
@@ -11887,7 +12453,7 @@ class CamApp:
             pass
         st.configure(".", background=BG, foreground=FG, fieldbackground=PANEL,
                      bordercolor=LINE, lightcolor=BG, darkcolor=BG, troughcolor=PANEL,
-                     focuscolor=BG, font=("Segoe UI", 9))
+                     focuscolor=BG, font=(UI_FONT, 9 if os.name == "nt" else 8))
         DIS = "#666b73"
         # clam pinta lo deshabilitado en gris claro (#d9d9d9): se redefine para el tema oscuro
         st.map(".", background=[("disabled", BG), ("active", PANEL2)],
@@ -11897,10 +12463,10 @@ class CamApp:
         st.configure("TLabel", background=BG, foreground=FG)
         st.configure("Muted.TLabel", foreground=MUTED)
         st.configure("Bar.TLabel", background=PANEL)
-        st.configure("Title.TLabel", font=("Segoe UI", 9, "bold"))
+        st.configure("Title.TLabel", font=(UI_FONT, 9, "bold"))
         st.configure("TLabelframe", background=BG, bordercolor=LINE)
         st.configure("TLabelframe.Label", background=BG, foreground=MUTED,
-                     font=("Segoe UI", 9, "bold"))
+                     font=(UI_FONT, 9, "bold"))
         st.configure("TNotebook", background=BG, bordercolor=LINE, tabmargins=(2, 4, 2, 0))
         st.configure("TNotebook.Tab", background=PANEL, foreground=MUTED, padding=(14, 6))
         st.map("TNotebook.Tab", background=[("selected", PANEL2)],
@@ -11917,11 +12483,11 @@ class CamApp:
         st.map("TMenubutton", background=[("active", "#353a44"), ("disabled", PANEL)],
                foreground=[("disabled", "#666b73")])
         st.configure("Accent.TButton", background=ACC, foreground="white",
-                     font=("Segoe UI", 10, "bold"), padding=(14, 7))
+                     font=(UI_FONT, 10, "bold"), padding=(14, 7))
         st.map("Accent.TButton", background=[("active", "#2563eb"), ("disabled", PANEL)],
                foreground=[("disabled", "#666b73")])
         st.configure("Rec.TButton", background=REC_RED, foreground="white",
-                     font=("Segoe UI", 10, "bold"), padding=(14, 7))
+                     font=(UI_FONT, 10, "bold"), padding=(14, 7))
         st.map("Rec.TButton", background=[("active", "#b52a31"), ("disabled", PANEL)],
                foreground=[("disabled", "#666b73")])
         st.configure("TCheckbutton", background=BG, foreground=FG)
@@ -11970,7 +12536,7 @@ class CamApp:
         self.btn_vcam = ttk.Button(inner, text="📹  Cámara virtual", command=self.toggle_vcam)
         self.btn_ip = ttk.Button(inner, text="🌐  En la red", command=self.toggle_ipout)
         self.lbl_timer = ttk.Label(inner, text="", style="Bar.TLabel",
-                                   font=("Consolas", 12, "bold"))
+                                   font=(MONO_FONT, 12, "bold"))
         self.lbl_ms = ttk.Label(inner, text="", style="Bar.TLabel", foreground=MUTED,
                                 width=20, anchor="w")
         # a la izquierda: (widget, modos en los que se ve, opciones de pack), en este orden
@@ -12059,7 +12625,7 @@ class CamApp:
 
         self.view = tk.Canvas(right, bg="#000", highlightthickness=0)
         self.view.pack(fill="both", expand=True)
-        self._ph = self.view.create_text(10, 10, fill=MUTED, font=("Segoe UI", 12),
+        self._ph = self.view.create_text(10, 10, fill=MUTED, font=(UI_FONT, 12),
                                          text="Marca una o varias cámaras para ver la vista previa",
                                          justify="center")
         self._img_item = self.view.create_image(0, 0, anchor="center")
@@ -12127,7 +12693,7 @@ class CamApp:
         def menu(title, underline, fill):
             b = tk.Menubutton(mb, text=title, underline=underline, bg=BG, fg=FG,
                               activebackground=PANEL2, activeforeground=FG, relief="flat", bd=0,
-                              padx=9, pady=3, font=("Segoe UI", 9), highlightthickness=0)
+                              padx=9, pady=3, font=(UI_FONT, 9), highlightthickness=0)
             m = self._menu(b)
             m.configure(postcommand=lambda: self._menu_fill(title))
             b.configure(menu=m)
@@ -12281,9 +12847,9 @@ class CamApp:
         m.add_command(label="Diagnóstico", command=self._diagnose)
         m.add_command(label="Ver el registro (camui.log)", command=self._open_log)
         m.add_command(label="Icono de la bandeja…", command=lambda: self._tray_boot(True))
-        if sys.platform == "win32":
-            m.add_command(label="No arrancar con Windows" if self.startup_on else
-                          "Arrancar con Windows", command=self.toggle_startup)
+        if startup_supported():
+            m.add_command(label=("No arrancar con " if self.startup_on else "Arrancar con ") + SYS_NAME,
+                          command=self.toggle_startup)
 
     def _menu_help(self, m):
         m.add_command(label="Novedades y actualizaciones…", command=self.show_updates)
@@ -12347,7 +12913,7 @@ class CamApp:
                 q.pack(anchor="w", pady=(8, 0))
         if urls:
             box = tk.Text(frm, height=min(4, len(urls)), width=52, bg=PANEL, fg=FG, bd=0,
-                          highlightthickness=0, font=("Consolas", 10))
+                          highlightthickness=0, font=(MONO_FONT, 10))
             box.insert("1.0", "\n".join(urls))
             box.configure(state="disabled")
             box.pack(anchor="w", pady=(8, 0))
@@ -12431,9 +12997,12 @@ class CamApp:
                    command=lambda: self._refresh_devices()).pack(side="left")
         ttk.Button(row, text="Añadir cámara de red…",
                    command=self._add_net_cam).pack(side="left", padx=(6, 0))
+        if os.name != "nt":                  # (Linux: con DejaVu no caben los tres en una fila)
+            row = ttk.Frame(box)
+            row.pack(fill="x", padx=6, pady=(0, 6))
         self.btn_net_del = ttk.Button(row, text="Quitar cámara de red",
                                       command=self._del_net_cam)
-        self.btn_net_del.pack(side="left", padx=(6, 0))
+        self.btn_net_del.pack(side="left", padx=(6, 0) if os.name == "nt" else 0)
 
         mb = ttk.Labelframe(tab, text="2 · Mosaico  (clic = elegir · arrastrar = intercambiar)")
         mb.pack(fill="x", **pad)
@@ -12586,8 +13155,9 @@ class CamApp:
         ttk.Label(df, style="Muted.TLabel", wraplength=370, justify="left",
                   text="Exposición y balance de blancos automáticos, enfoque, ganancia… los "
                        "ofrece el propio driver, que cada fabricante implementa a su manera "
-                       "(ffmpeg solo puede abrir su cuadro nativo de Windows). Úsalo para "
-                       "desactivar lo automático y que la imagen no «respire»."
+                       + ("(ffmpeg solo puede abrir su cuadro nativo de Windows). " if os.name == "nt"
+                          else "(en Linux, con «qv4l2»: se ofrece instalarlo). ") +
+                       "Úsalo para desactivar lo automático y que la imagen no «respire»."
                   ).pack(fill="x", padx=6, pady=(6, 4))
         self.w_driver = ttk.Button(df, text="Abrir propiedades del driver…",
                                    command=self._driver_dialog)
@@ -12710,6 +13280,9 @@ class CamApp:
                        "mini, el botón 📹. Necesita OBS Studio instalado y "
                        "el paquete pyvirtualcam. Solo vídeo, sin audio; el mosaico se centra con "
                        "barras negras en 16:9. Solo un programa puede usar esa cámara a la vez."
+                  if os.name == "nt" else
+                  "Ofrece el mosaico como una cámara más para Zoom, Meet… En la versión para Linux "
+                  "todavía no está."
                   ).grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=(0, 4))
         nf = ttk.Labelframe(tab, text="En la red (verlo desde otro equipo o móvil)")
         nf.pack(fill="x", **pad)
@@ -12745,8 +13318,8 @@ class CamApp:
                        "control de volumen). Solo para ver: nadie puede controlar cam-ui desde ahí, y "
                        "es independiente de grabar y de la cámara virtual (se puede usar a la vez). "
                        "Sin contraseña: cualquiera en esa red puede verlo (y oírlo) mientras esté "
-                       "activa. La primera vez, Windows puede pedir permiso en el cortafuegos: dalo "
-                       "para «redes privadas». «Abrir en VLC» (si está instalado) lo abre ahí en vez "
+                       "activa. " + ("La primera vez, Windows puede pedir permiso en el cortafuegos: dalo "
+                       "para «redes privadas». " if os.name == "nt" else "") + "«Abrir en VLC» (si está instalado) lo abre ahí en vez "
                        "del navegador; desde el propio menú de VLC Reproducción -> Renderizador se "
                        "puede enviar a un Chromecast de la misma red -- VLC hace la conversión él "
                        "solo, sin nada más que instalar aquí. VLC no sabe enviar a AirPlay (solo "
@@ -12868,7 +13441,7 @@ class CamApp:
             known = self._known_alts()
             (self.vdevs, self.adevs), screens = res
             self.vdevs = label_devices(list(self.vdevs), known)   # cámaras iguales: cada una, su número
-            if not self.vdevs:                          # plan B en el hilo principal
+            if not self.vdevs and DEV_OS == "windows":  # plan B en el hilo principal
                 self.vdevs = label_devices(list_video_pygrabber())
                 log.info("pygrabber: %d camaras", len(self.vdevs))
             self.vdevs = list(self.vdevs) + list(self.net_cams.values()) + list(screens)
@@ -12921,7 +13494,9 @@ class CamApp:
         self._redraw_map()
         self._update_info()
         if not [d for d in self.vdevs if not d.get("screen")]:
-            self._set_status("No se detectaron cámaras. Comprueba ffmpeg.exe y las cámaras.")
+            self._set_status("No se detectaron cámaras. Comprueba ffmpeg.exe y las cámaras."
+                             if os.name == "nt" else
+                             "No se detectaron cámaras: comprueba que estén enchufadas.")
         elif self.order and not self.paused and not self.previewing:
             self._set_status("Iniciando la vista previa…")
             self.root.after(300, self._auto_preview)
@@ -13028,7 +13603,8 @@ class CamApp:
                 "cam-ui esperará la emisión. En el iPhone/iPad, con la app «Larix Screencaster» "
                 "(gratis; en el plan gratuito corta a los 5 minutos), o en OBS, emite a:\n" +
                 "\n".join("   " + listen_push_url(u, h) for h in hosts[:3]) +
-                "\n(Windows puede preguntar si deja a ffmpeg usar la red: en redes privadas, sí.) "
+                ("\n(Windows puede preguntar si deja a ffmpeg usar la red: en redes privadas, sí.) "
+                 if os.name == "nt" else "\n") +
                 "Para la sincronía, abre la claqueta en ese aparato."))
         url_var.trace_add("write", show_push)
         show_push()
@@ -13487,9 +14063,9 @@ class CamApp:
                                outline=MUTED)
             if x1 - x0 > 9 and y1 - y0 > 9:
                 c.create_text((x0 + x1) / 2, (y0 + y1) / 2, text=str(i + 1), fill=FG,
-                              font=("Segoe UI", 7, "bold"))
+                              font=(UI_FONT, 7, "bold"))
         if text:
-            c.create_text(x + w / 2, y + 5, text=text, fill=WARN, font=("Segoe UI", 6, "bold"))
+            c.create_text(x + w / 2, y + 5, text=text, fill=WARN, font=(UI_FONT, 6, "bold"))
 
     def _redraw_gallery(self, g):
         c = self.gal
@@ -13550,7 +14126,7 @@ class CamApp:
         self._redraw_gallery(g)
         if not g:
             c.create_text(Wc / 2, Hc / 2, text="Marca al menos una cámara", fill=MUTED,
-                          font=("Segoe UI", 9))
+                          font=(UI_FONT, 9))
             return
         s = min((Wc - 10) / float(g["W"]), (Hc - 10) / float(g["H"]))
         ox, oy = (Wc - g["W"] * s) / 2.0, (Hc - g["H"] * s) / 2.0
@@ -13565,16 +14141,16 @@ class CamApp:
                                outline=ACC if sel else LINE, width=2 if sel else 1)
             c.create_text(x0 + 5, y0 + 3, anchor="nw",
                           text=str(idx + 1) + (" ★" if g.get("feat") and idx < g["feat"][0] else ""),
-                          fill=WARN, font=("Segoe UI", 11, "bold"))
+                          fill=WARN, font=(UI_FONT, 11, "bold"))
             wpx = x1 - x0
             if wpx >= 60 and y1 - y0 >= 40:
                 nch = max(4, int((wpx - 10) / 5.4))
                 c.create_text((x0 + x1) / 2, (y0 + y1) / 2 + 2,
                               text=lab if len(lab) <= nch else lab[:nch - 1] + "…", fill=FG,
-                              font=("Segoe UI", 8), width=wpx - 8)
+                              font=(UI_FONT, 8), width=wpx - 8)
             if wpx > 64:
                 c.create_text(x0 + 5, y1 - 3, anchor="sw", text="{0}×{1}".format(w, h),
-                              fill=MUTED, font=("Segoe UI", 7))
+                              fill=MUTED, font=(UI_FONT, 7))
             if cs:
                 flags = []
                 if cs.h.get():
@@ -13589,7 +14165,7 @@ class CamApp:
                     flags.append("◐")
                 if flags:
                     c.create_text(x1 - 4, y1 - 3, anchor="se", text=" ".join(flags),
-                                  fill=MUTED, font=("Segoe UI", 8))
+                                  fill=MUTED, font=(UI_FONT, 8))
 
     def _map_hit(self, x, y):
         for i, (x0, y0, x1, y1) in enumerate(self._map_rects):
@@ -13733,7 +14309,7 @@ class CamApp:
                               fill="#ffffff", stipple="gray50", tags="ov")
             v.create_rectangle(X0, Y0, X1, Y1, outline=WARN, width=2, tags="ov")
             tid = v.create_text(ix + 14, iy + 12, anchor="nw", fill=WARN, tags="ov",
-                                font=("Consolas", 10, "bold"),
+                                font=(MONO_FONT, 10, "bold"),
                                 text="ENCUADRE · {0} · zoom {1:.0f}% · celda {2:.2f}:1".format(
                                     self.editing[:28], _getf(cs.zoom, 100), T))
             bb = v.bbox(tid)
@@ -13772,7 +14348,7 @@ class CamApp:
             tid = v.create_text(ix + (tx + tw / 2.0) * sc, iy + ty * sc + 8, anchor="n",
                                 text="✓ lista" if ok else "falta", tags=("ov", "syncmark"),
                                 fill="#3ddc84" if ok else WARN,
-                                font=("Segoe UI", -size if ok else -max(11, size * 2 // 3), "bold"))
+                                font=(UI_FONT, -size if ok else -max(11, size * 2 // 3), "bold"))
             bb = v.bbox(tid)
             if bb:
                 rid = v.create_rectangle(bb[0] - 8, bb[1] - 3, bb[2] + 8, bb[3] + 3, fill="#000000",
@@ -13788,7 +14364,7 @@ class CamApp:
             return
         if self._tinfo_font is None:
             import tkinter.font as tkfont
-            self._tinfo_font = tkfont.Font(family="Segoe UI", size=-11)
+            self._tinfo_font = tkfont.Font(family=UI_FONT, size=-11)
         f = self._tinfo_font
         sc = nw / float(m["W"])
         infos = self._tile_infos()
@@ -14121,7 +14697,7 @@ class CamApp:
         txt = "⇄  «{0}»  ↔  «{1}»".format(d["lab"][:24], to[:24]) if to else \
             "⇄  «{0}»: suéltala sobre otra cámara".format(d["lab"][:24])
         tid = v.create_text(e.x + 14, e.y + 16, anchor="nw", text=txt, tags="pvdrag",
-                            fill=OK_GREEN if to else FG, font=("Segoe UI", 10, "bold"))
+                            fill=OK_GREEN if to else FG, font=(UI_FONT, 10, "bold"))
         bb = v.bbox(tid)
         if bb:
             rid = v.create_rectangle(bb[0] - 6, bb[1] - 3, bb[2] + 6, bb[3] + 3, fill="#000000",
@@ -14388,7 +14964,7 @@ class CamApp:
         box_frame = ttk.Frame(top)
         box_frame.pack(fill="both", expand=True, padx=8, pady=(8, 4))
         box = tk.Text(box_frame, wrap="word", bg=PANEL, fg=FG, insertbackground=FG, relief="flat",
-                      font=("Consolas", 10), padx=12, pady=10)
+                      font=(MONO_FONT, 10), padx=12, pady=10)
         box_sb = ttk.Scrollbar(box_frame, orient="vertical", command=box.yview)
         box.configure(yscrollcommand=box_sb.set)
         box_sb.pack(side="right", fill="y")
@@ -14397,6 +14973,98 @@ class CamApp:
         box.config(state="disabled")
 
     # ------------------------------------------------------------ driver de la cámara
+    def _v4l2_controls(self, lab, spec):
+        """(pack 67, Linux) Los controles del driver (exposición, balance de blancos, enfoque…)
+        con qv4l2, que deja cambiarlos mientras cam-ui sigue viendo la cámara."""
+        exe = shutil.which("qv4l2")
+        if exe:
+            try:
+                subprocess.Popen([exe, "-d", spec], stdin=subprocess.DEVNULL, start_new_session=True)
+                self._set_status("Controles de «{0}» abiertos en qv4l2 (pestaña «User Controls»).".format(lab))
+            except Exception as e:
+                self._set_status("No se pudo abrir qv4l2: {0}".format(e))
+            return
+        self._linux_need_pkg(["qv4l2"], "Controles de la cámara",
+                             "Para cambiar la exposición, el balance de blancos o el enfoque de la cámara "
+                             "hace falta «qv4l2» (gratis, del propio Debian).",
+                             lambda: bool(shutil.which("qv4l2")),
+                             lambda: self._v4l2_controls(lab, spec))
+
+    def _linux_need_pkg(self, pkgs, title, text, check, after=None):
+        """Ventana: falta un paquete de Debian -> «Instalar» (pide tu contraseña), «Copiar la
+        orden» o cerrar. Al terminar la instalación (se comprueba cada segundo), after()."""
+        old = getattr(self, "_pkg_dlg", None)
+        if old is not None:
+            try:
+                old["top"].destroy()
+            except Exception:
+                pass
+        top = tk.Toplevel(self.root)
+        top.title(title)
+        top.configure(bg=BG)
+        top.transient(self.root)
+        top.resizable(False, False)
+        frm = ttk.Frame(top)
+        frm.pack(fill="both", expand=True, padx=16, pady=14)
+        cmd = apt_install_cmd(pkgs)
+        ttk.Label(frm, text=text + "\n\nSe instala con el gestor de paquetes de Debian: pedirá tu "
+                  "contraseña.", wraplength=430, justify="left").pack(anchor="w")
+        prog = ttk.Label(frm, text="", style="Muted.TLabel", wraplength=430, justify="left")
+        prog.pack(anchor="w", pady=(8, 0))
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", pady=(12, 0))
+        info = {"top": top, "prog": prog, "cmd": cmd, "tries": 0}
+
+        def wait():
+            if not top.winfo_exists():
+                return
+            if check():
+                top.destroy()
+                self._set_status("Instalado: {0}.".format(", ".join(pkgs)))
+                if after:
+                    self.root.after(200, after)
+                return
+            info["tries"] += 1
+            if info["tries"] < 900:
+                top.after(1000, wait)
+
+        def install():
+            ok, how = start_apt_install(pkgs)
+            log.info("instalar %s: %s %s", pkgs, ok, how)
+            if ok:
+                prog.config(text="Instalando… escribe tu contraseña en la ventana que se ha abierto. "
+                                 "Esto se cierra solo al terminar.")
+                b_inst.state(["disabled"])
+                info["tries"] = 0
+                top.after(1000, wait)
+            else:
+                prog.config(text="No se pudo abrir la instalación ({0}). Copia la orden y ejecútala "
+                                 "en una terminal.".format(how))
+
+        def copy():
+            self.root.clipboard_clear()
+            self.root.clipboard_append(cmd)
+            prog.config(text="Copiado: " + cmd)
+        b_inst = ttk.Button(btns, text="Instalar", style="Accent.TButton", command=install)
+        b_inst.pack(side="left", padx=(0, 6))
+        ttk.Button(btns, text="Copiar la orden", command=copy).pack(side="left")
+        ttk.Button(btns, text="Cerrar", command=top.destroy).pack(side="right")
+        top.bind("<Escape>", lambda e: top.destroy())
+        try:
+            _center_over(top, self.root)
+        except Exception:
+            pass
+        info.update(install=install, copy=copy, wait=wait)
+        self._pkg_dlg = info
+
+    def _linux_need_ffmpeg(self):
+        self._linux_need_pkg(["ffmpeg"], "Falta ffmpeg",
+                             "cam-ui usa ffmpeg (gratis) para leer las cámaras y el micrófono, y para "
+                             "grabar. No está instalado en este PC.",
+                             lambda: ffmpeg_available(self.eng.ffmpeg),
+                             # como al arrancar: el micro por defecto y la vista previa
+                             lambda: self._refresh_devices(first=True))
+
     def _driver_dialog(self):
         """«Propiedades del driver» de la cámara elegida. Primero sin parar la imagen: muchas
         webcams dejan abrir su cuadro de propiedades mientras otro programa (aquí, la vista
@@ -14409,6 +15077,9 @@ class CamApp:
             return
         lab = self.sel
         spec = self.vdev[lab]["spec"]
+        if DEV_OS == "linux":
+            self._v4l2_controls(lab, spec)
+            return
         p = getattr(self, "_drv_proc", None)
         if p is not None and p.poll() is None:
             self._set_status("Ya está abierto el cuadro de propiedades del driver (si no lo ves, "
@@ -15200,6 +15871,9 @@ class CamApp:
         self._restart_job = None
         if self.recording or self.paused or self._idle_mini():
             return
+        if DEV_OS == "linux" and not ffmpeg_available(self.eng.ffmpeg):
+            self._set_status("Falta ffmpeg: instálalo para ver las cámaras.")
+            return
         if self.busy:
             self._restart_job = self.root.after(500, self._auto_preview)
             return
@@ -15236,6 +15910,7 @@ class CamApp:
                 self._set_status(self._edit_hint() if self.editing else
                                  "Vista previa en marcha · {0} cámara(s).".format(len(plan["cams"])) +
                                  self._resync_note())
+                self.root.after(0, self._fs_preview_size)    # (pack 67) ver _restart_preview
             elif retry < 3 and retry > 0:
                 self.root.after(900, lambda: self._start_preview(retry + 1))
             else:
@@ -15512,6 +16187,11 @@ class CamApp:
             if ok:
                 self._set_status(self._edit_hint() if self.editing else
                                  "Cambios aplicados." + self._resync_note())
+                # (pack 67) si se entró o salió de pantalla completa MIENTRAS arrancaba, este
+                # arranque lleva el tamaño de antes y _fs_preview_size no lo pudo corregir (no había
+                # vista previa en marcha): se mira ahora. Antes se quedaba pequeña en mitad de la
+                # pantalla (salió en las pruebas en cuanto hubo un micro, que tarda más en abrirse)
+                self.root.after(0, self._fs_preview_size)
             else:
                 self.paused = True
                 self._set_idle("No se pudo aplicar el cambio. Pulsa F5 para reintentar.")
@@ -15536,6 +16216,12 @@ class CamApp:
 
     def _vcam_enable(self, quiet=False):
         """Abre la cámara virtual de OBS. quiet: al arrancar, sin diálogos. True si queda activa."""
+        if DEV_OS != "windows" and self.vcam._module is None:
+            if not quiet:
+                messagebox.showinfo("Cámara virtual", "La cámara virtual (el mosaico como cámara "
+                                    "para Zoom, Meet…) todavía no está en la versión para Linux.")
+            self._refresh_buttons()
+            return False
         mod = self.vcam._module or load_pyvirtualcam()
         if mod is None:
             if quiet:
@@ -17234,7 +17920,7 @@ class CamApp:
             if raw >= self._peak[i] or now - self._peak_t[i] > 1.5:
                 self._peak[i], self._peak_t[i] = raw, now
             y = 3 + i * 16
-            c.create_text(8, y + 6, text=name, fill=MUTED, anchor="w", font=("Segoe UI", 8, "bold"))
+            c.create_text(8, y + 6, text=name, fill=MUTED, anchor="w", font=(UI_FONT, 8, "bold"))
             c.create_rectangle(x0, y, x1, y + 12, fill=BG, outline=LINE)
             if lv > -85:
                 xe = max(xpos(lv), x0 + 3)              # siempre visible si hay señal
@@ -17249,7 +17935,7 @@ class CamApp:
                 px = xpos(self._peak[i])
                 c.create_line(px, y, px, y + 12, fill="#ffffff", width=2)
             c.create_text(x1 + 6, y + 6, anchor="w", fill=FG if lv > -85 else MUTED,
-                          font=("Consolas", 8),
+                          font=(MONO_FONT, 8),
                           text="{0:4.0f} dB".format(lv) if lv > -85 else "  -∞ dB")
 
     def _update_timer(self):
@@ -17413,7 +18099,20 @@ def _safe(s):
     return re.sub(r'[\\/:*?"<>|]', "_", s or "").strip()
 
 
+def _cli_dev(device, kind="video"):
+    """(Linux) la etiqueta o el nombre que se escribió -> lo que necesita ffmpeg (/dev/videoN o el
+    nombre de PulseAudio); si no la encuentra, tal cual."""
+    if DEV_OS != "linux" or device.startswith("/dev/"):
+        return device
+    v, a = list_devices()
+    d = next((x for x in (v if kind == "video" else a) if device in (x["label"], x["name"])), None)
+    return d["spec"] if d else device
+
+
 def _dshow_in(device, size=None, fps=None):
+    if DEV_OS == "linux":
+        return (["-f", "v4l2"] + (["-framerate", str(fps)] if fps else []) +
+                (["-video_size", size] if size else []) + ["-i", _cli_dev(device)])
     a = ["-f", "dshow", "-rtbufsize", "256M"]
     if fps:
         a += ["-framerate", str(fps)]
@@ -17427,10 +18126,10 @@ def cli_list(_args):
     v, a = list_devices()
     print("Cámaras de vídeo:")
     for i, d in enumerate(v, 1):
-        print("  {0}) {1}".format(i, d["label"]))
+        print("  {0}) {1}".format(i, d["label"]) + ("   ({0})".format(d["spec"]) if DEV_OS == "linux" else ""))
     print("Dispositivos de audio:")
     for i, d in enumerate(a, 1):
-        print("  {0}) {1}".format(i, d["label"]))
+        print("  {0}) {1}".format(i, d["label"]) + ("   ({0})".format(d["spec"]) if DEV_OS == "linux" else ""))
     return 0
 
 
@@ -17456,7 +18155,8 @@ def cli_record(args):
     out = args.out or os.path.join(DEF_DIR, "{0}_{1}.mp4".format(_safe(args.device), _stamp()))
     cmd = [FFMPEG, "-hide_banner", "-y"] + _dshow_in(args.device, args.size, args.fps)
     if args.audio:
-        cmd += ["-f", "dshow", "-audio_buffer_size", "50", "-i", "audio=" + args.audio]
+        cmd += (_linux_input("audio", _cli_dev(args.audio, "audio")) if DEV_OS == "linux" else
+                ["-f", "dshow", "-audio_buffer_size", "50", "-i", "audio=" + args.audio])
     cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
     if args.audio:
         cmd += ["-af", "aresample=async=100:min_comp=0.02:min_hard_comp=0.2:first_pts=0", "-c:a", "aac", "-b:a", "192k"]

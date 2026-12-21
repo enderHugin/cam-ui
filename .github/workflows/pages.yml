@@ -29,6 +29,8 @@ jobs:
       - name: Comprobaciones
         run: |
           test -f _site/dl/cam-ui-instalar.cmd
+          test -f _site/dl/cam-ui-instalar.sh
+          test -f _site/instalar-linux.sh
           test -f _site/dl/pyi_update.py
           python3 -c "import json; u = json.load(open('_site/dl/update.json')); assert {'camui.py', 'pyi_update.py'} <= set(u['files']) and u['pack'] > 0, u"
           ! grep -q '__BASE_URL__\|__VERSION__' _site/index.html
@@ -78,6 +80,49 @@ jobs:
         if: failure()
         shell: bash
         run: tail -n 100 "$LOCALAPPDATA/cam-ui/logs/instalacion.log" || true
+
+  instalar-linux:
+    # instala de verdad cam-ui en Linux (Ubuntu, pariente de Debian) desde el sitio recien montado,
+    # como dice la pagina: instalar-linux.sh pone ffmpeg y python3-tk con apt y usa el Python del sistema
+    runs-on: ubuntu-latest
+    env:
+      CAMUI_NO_LAUNCH: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        with:
+          repository: enderHugin/py-installer
+          ref: 1bc06cd8d4e19af1747eb08e122b3902f0ad8d13
+          path: _pyi
+      - name: Montar y servir el sitio en local
+        run: |
+          python -m pip install -q pillow
+          python _pyi/pyi.py build --app . --base http://127.0.0.1:8765 --out _site
+          (cd _site && nohup python -m http.server 8765 --bind 127.0.0.1 > ../http.log 2>&1 &)
+          for i in $(seq 1 20); do curl -fsS --max-time 2 http://127.0.0.1:8765/dl/update.json > /dev/null && exit 0; sleep 1; done; exit 1
+      - name: Instalar
+        run: CAMUI_BASE_URL=http://127.0.0.1:8765 bash _site/instalar-linux.sh
+      - name: Comprobar
+        run: |
+          prog="$HOME/.local/share/cam-ui/app"
+          for f in camui.py pyi_update.py install_info.json icon.png venv/bin/python; do
+            test -e "$prog/$f" || { echo "falta $f"; exit 1; }
+          done
+          command -v ffmpeg
+          "$prog/venv/bin/python" -c "import sys, numpy, PIL, tkinter, pystray, Xlib; tkinter.Tcl(); assert sys.base_prefix == '/usr', sys.base_prefix; print('ok', sys.version)"
+          test -f "$HOME/.local/share/applications/cam-ui.desktop"
+          sudo apt-get install -y -qq xvfb > /dev/null
+          (cd "$prog" && timeout 20 xvfb-run -a "$prog/venv/bin/python" "$prog/camui.py") || true
+          grep -q "dispositivos:" "$prog/camui.log"
+          grep "=== CamWin32\|dispositivos:\|EXCEPCION" "$prog/camui.log"
+          ! grep -q "EXCEPCION" "$prog/camui.log"
+          echo OK
+      - name: Registro (si algo falla)
+        if: failure()
+        run: tail -n 100 "$HOME/.local/share/cam-ui/logs/instalacion.log" "$HOME/.local/share/cam-ui/app/camui.log" || true
 
   deploy:
     if: github.event_name != 'pull_request'

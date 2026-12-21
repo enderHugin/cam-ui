@@ -267,7 +267,7 @@ footer span:first-child { margin-right: auto; }
       <div class="get">
         <a class="rec-btn" id="download" href="dl/cam-ui-instalar.cmd" download data-goatcounter-click="descarga-instalador" data-goatcounter-title="Descargar el instalador"><span class="dot" aria-hidden="true"></span><span data-en="Download for Windows">Descargar para Windows</span></a>
         <small data-en="Free, no ads. The first run also downloads ffmpeg (about 100 MB). Needs Windows 10 or 11.">Gratis y sin anuncios. La primera vez también descarga ffmpeg (unos 100 MB). Necesita Windows 10 u 11.</small>
-        <small class="alt"><a href="dl/camui.py" download data-goatcounter-click="descarga-camui-py" data-goatcounter-title="Descargar camui.py" data-en="Only the program file (camui.py)">Solo el archivo del programa (camui.py)</a></small>
+        <small class="alt"><a href="#linux" data-goatcounter-click="linux" data-goatcounter-title="Linux" data-en="On Linux (Debian, Ubuntu, Mint…)">En Linux (Debian, Ubuntu, Mint…)</a> · <a href="dl/camui.py" download data-goatcounter-click="descarga-camui-py" data-goatcounter-title="Descargar camui.py" data-en="Only the program file (camui.py)">Solo el archivo del programa (camui.py)</a></small>
       </div>
     </div>
 
@@ -361,6 +361,13 @@ footer span:first-child { margin-right: auto; }
 python camui.py</code>
         <p data-en="Source code and notes: <a href='https://github.com/enderHugin/cam-ui'>github.com/enderHugin/cam-ui</a>">Código y notas: <a href="https://github.com/enderHugin/cam-ui">github.com/enderHugin/cam-ui</a></p>
       </div>
+    </div>
+    <div class="manual" id="linux" style="margin-top: clamp(24px, 4vw, 44px)">
+      <h3 data-en="On Linux">En Linux</h3>
+      <p data-en="Made for Debian 12 and its relatives (Ubuntu, Mint…). Open a terminal and paste:">Hecho para Debian 12 y sus parientes (Ubuntu, Mint…). Abre una terminal y pega:</p>
+      <code>wget -qO- https://enderhugin.github.io/cam-ui/instalar-linux.sh | bash</code>
+      <p data-en="It asks for your password once, to install ffmpeg and python3-tk from your system (apt), and then installs cam-ui for your user, with its entry in the applications menu. Run it again to update. For now on Linux: USB cameras, microphones, mosaic, recording, phones and network cameras, tray icon and start with the session; the virtual camera and this PC's screen will come later.">Pide tu contraseña una vez, para instalar ffmpeg y python3-tk de tu sistema (apt), y luego instala cam-ui para tu usuario, con su entrada en el menú de aplicaciones. Para actualizar, vuelve a ejecutarlo. Por ahora en Linux: cámaras USB, micrófonos, mosaico, grabar, móviles y cámaras de red, icono en la bandeja y arranque con la sesión; la cámara virtual y la pantalla del PC llegarán más adelante.</p>
+      <p data-en="To remove it: <code style='display:inline;padding:2px 6px'>bash ~/.local/share/cam-ui/uninstall.sh</code>">Para quitarlo: <code style="display:inline;padding:2px 6px">bash ~/.local/share/cam-ui/uninstall.sh</code></p>
     </div>
     <details>
       <summary data-en="What does the installer put on my computer?">¿Qué instala y dónde?</summary>

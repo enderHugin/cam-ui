@@ -1,6 +1,7 @@
 import sys, os, subprocess, time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import camui
+camui.DEV_OS = "windows"   # (pack 67) las órdenes que se comprueban son las de Windows (DirectShow)
 
 # 1) _is_net_spec distingue URL de nombre de dispositivo DirectShow
 assert camui._is_net_spec("http://192.168.1.50:8080/video")

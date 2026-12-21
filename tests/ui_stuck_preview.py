@@ -27,6 +27,7 @@ import tkinter as tk
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import camui
+camui.list_devices = lambda: ([], [])   # (pack 67) sin micros de verdad que cambien nada solos
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.join(HERE, "_ui_stuck_preview_home")

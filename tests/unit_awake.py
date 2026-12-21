@@ -96,11 +96,12 @@ on1, how1, on2, how2 = run(f)
 assert (on1, how1) == (True, "execstate"), (on1, how1)
 print("3) petición rechazada: cae en SetThreadExecutionState OK")
 
-# 4) fuera de Windows: no hace nada, ni falla
+# 4) fuera de Windows: no falla. (pack 67) En Linux usa systemd-inhibit si lo hay y funciona (ver
+#    unit_linux_devices); si no (aquí no hay systemd), nada
 ka = KA()
 ka.set(True)
-assert ka.on and ka.how == ""
+assert ka.on and ka.how in ("", "systemd-inhibit"), ka.how
 ka.close()
-assert not ka.on
-print("4) fuera de Windows no hace nada OK")
+assert not ka.on and getattr(ka, "_inhib", None) is None
+print("4) fuera de Windows no falla ({0}) OK".format(ka.how or "sin systemd: nada"))
 print("TODO OK unit_awake")

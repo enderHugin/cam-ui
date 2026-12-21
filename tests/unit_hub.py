@@ -21,6 +21,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import camui  # noqa: E402
+camui.DEV_OS = "windows"   # (pack 67) las órdenes que se comprueban son las de Windows (DirectShow)
 
 FFMPEGS = ["ffmpeg"] + [p for p in os.environ.get("CAMUI_FFMPEGS", "").split(":") if p]
 W, H = 320, 240

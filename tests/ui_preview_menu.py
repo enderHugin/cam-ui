@@ -36,6 +36,7 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import camui  # noqa: E402
+camui.DEV_OS = "windows"   # (pack 67) el cuadro del driver que se prueba es el de Windows (en Linux, qv4l2)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.join(HERE, "_ui_preview_menu_home")
