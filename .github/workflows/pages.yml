@@ -112,9 +112,11 @@ jobs:
             test -e "$prog/$f" || { echo "falta $f"; exit 1; }
           done
           command -v ffmpeg
-          "$prog/venv/bin/python" -c "import sys, numpy, PIL, tkinter, pystray, Xlib; tkinter.Tcl(); assert sys.base_prefix == '/usr', sys.base_prefix; print('ok', sys.version)"
+          # (pystray se conecta a la pantalla al importarlo: aquí solo se mira que esté; se usa abajo, con Xvfb)
+          "$prog/venv/bin/python" -c "import sys, numpy, PIL, tkinter, importlib.util as u; tkinter.Tcl(); assert u.find_spec('pystray') and u.find_spec('Xlib'); assert sys.base_prefix == '/usr', sys.base_prefix; print('ok', sys.version)"
           test -f "$HOME/.local/share/applications/cam-ui.desktop"
           sudo apt-get install -y -qq xvfb > /dev/null
+          xvfb-run -a "$prog/venv/bin/python" -c "import pystray, Xlib; print('pystray', pystray.Icon.__module__)"
           (cd "$prog" && timeout 20 xvfb-run -a "$prog/venv/bin/python" "$prog/camui.py") || true
           grep -q "dispositivos:" "$prog/camui.log"
           grep "=== CamWin32\|dispositivos:\|EXCEPCION" "$prog/camui.log"
