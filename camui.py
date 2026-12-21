@@ -11302,10 +11302,11 @@ class KeepAwake:
                         log.info("el equipo no se suspenderá mientras cam-ui esté en marcha "
                                  "(systemd-inhibit)")
                         return
+                    if self._inhib is not p:
+                        return               # lo paró cam-ui (la vista previa se reinició): no es fallo
                     log.warning("no se pudo pedir que no se suspenda el equipo: %s",
                                 (p.stderr.read() or b"").decode("utf-8", "replace").strip()[-200:])
-                    if self._inhib is p:
-                        self._inhib, self.how = None, ""
+                    self._inhib, self.how = None, ""
                 threading.Thread(target=check, daemon=True, name="no-suspender").start()
             except Exception as e:
                 log.warning("systemd-inhibit: %r", e)

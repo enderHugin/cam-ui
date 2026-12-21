@@ -182,6 +182,23 @@ assert "--what=sleep:idle" in args and "--who=cam-ui" in args and "--mode=block"
 k.set(False)
 assert p.poll() is not None and k._inhib is None
 k.close()
+# (registro de un usuario, Debian 12) si cam-ui lo para él mismo antes de 1 s (la vista previa se
+# reinicia), no es un fallo: antes salía «no se pudo pedir que no se suspenda el equipo:» (vacío)
+import logging
+avisos = []
+h = logging.Handler()
+h.emit = lambda r: avisos.append(r.getMessage())
+camui.log.addHandler(h)
+k = camui.KeepAwake()
+k.set(True)
+time.sleep(0.2)
+k.set(False)
+k.set(True)
+time.sleep(1.5)
+assert not [a for a in avisos if "no se pudo pedir" in a], avisos
+assert k._inhib is not None and k._inhib.poll() is None and k.how == "systemd-inhibit"
+k.close()
+camui.log.removeHandler(h)
 # un systemd-inhibit que no puede (sin systemd: «Failed to connect to bus»): se nota y se suelta,
 # sin parar la ventana esperándolo
 with open(os.path.join(bind, "systemd-inhibit"), "w") as f:
