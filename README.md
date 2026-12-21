@@ -11,7 +11,10 @@ Descarga `cam-ui-instalar.cmd` desde la página del proyecto y ábrelo: no neces
 «Aplicaciones instaladas» de Windows. El instalador lo genera [py-installer](https://github.com/enderHugin/py-installer) a partir de [`py-installer.toml`](py-installer.toml).
 
 ## Instalación en Linux (Debian 12, Ubuntu, Mint…)
-En una terminal:
+Desde la página, «Descargar para Linux» baja [`cam-ui-instalar.desktop`](site/cam-ui-instalar.desktop):
+doble clic sobre él (XFCE pregunta si te fías del lanzador: «lánzalo de todos modos») y se abre una
+terminal que hace lo mismo que esta línea, que también vale pegada en una terminal (en GNOME, el doble
+clic no lanza archivos .desktop descargados: usa la línea):
 
     wget -qO- https://enderhugin.github.io/cam-ui/instalar-linux.sh | bash
 

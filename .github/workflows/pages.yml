@@ -31,6 +31,8 @@ jobs:
           test -f _site/dl/cam-ui-instalar.cmd
           test -f _site/dl/cam-ui-instalar.sh
           test -f _site/instalar-linux.sh
+          test -f _site/cam-ui-instalar.desktop
+          grep -q '^Exec=sh -c "(wget -qO- https://enderhugin.github.io/cam-ui/instalar-linux.sh' _site/cam-ui-instalar.desktop
           test -f _site/dl/pyi_update.py
           python3 -c "import json; u = json.load(open('_site/dl/update.json')); assert {'camui.py', 'pyi_update.py'} <= set(u['files']) and u['pack'] > 0, u"
           ! grep -q '__BASE_URL__\|__VERSION__' _site/index.html
@@ -103,6 +105,10 @@ jobs:
           python _pyi/pyi.py build --app . --base http://127.0.0.1:8765 --out _site
           (cd _site && nohup python -m http.server 8765 --bind 127.0.0.1 > ../http.log 2>&1 &)
           for i in $(seq 1 20); do curl -fsS --max-time 2 http://127.0.0.1:8765/dl/update.json > /dev/null && exit 0; sleep 1; done; exit 1
+      - name: El lanzador para descargar
+        run: |
+          sudo apt-get install -y -qq desktop-file-utils > /dev/null
+          desktop-file-validate _site/cam-ui-instalar.desktop
       - name: Instalar
         run: CAMUI_BASE_URL=http://127.0.0.1:8765 bash _site/instalar-linux.sh
       - name: Comprobar

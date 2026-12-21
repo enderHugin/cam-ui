@@ -1,0 +1,17 @@
+[Desktop Entry]
+# cam-ui-instalar.desktop
+# Instalador de cam-ui para Linux (Debian, Ubuntu, Mint...): el equivalente de cam-ui-instalar.cmd.
+# Doble clic sobre él (en XFCE pregunta si se lanza: «Lanzar de todos modos»): abre una terminal que
+# ejecuta instalar-linux.sh -- pide la contraseña una vez para poner ffmpeg y python3-tk e instala
+# cam-ui para tu usuario -- y al terminar lo abre. Es lo mismo que pegar en una terminal:
+#     wget -qO- https://enderhugin.github.io/cam-ui/instalar-linux.sh | bash
+Type=Application
+Version=1.0
+Name=Instalar cam-ui
+Name[en]=Install cam-ui
+Comment=Instala cam-ui para tu usuario (pide tu contraseña una vez)
+Comment[en]=Installs cam-ui for your user (asks for your password once)
+Exec=sh -c "(wget -qO- https://enderhugin.github.io/cam-ui/instalar-linux.sh || curl -fsSL https://enderhugin.github.io/cam-ui/instalar-linux.sh) | bash; echo; echo 'Pulsa Intro para cerrar esta ventana.'; read x"
+Icon=system-software-install
+Terminal=true
+Categories=Utility;
