@@ -1,5 +1,18 @@
 # Novedades de cam-ui
 
+## pack 69 — 2026.12.22
+- **La pantalla del móvil, desde la misma página que su cámara.** Al entrar con el móvil (el QR de
+  siempre) hay un botón nuevo, «Compartir la pantalla de este móvil». Los navegadores de los móviles no
+  pueden copiar la pantalla, así que lo hace una app:
+  - **Android (7 o más nuevo):** una app pequeña de cam-ui, que se descarga ahí mismo la primera vez.
+    Luego, un toque: se abre ya conectada, Android pregunta si dejas ver la pantalla y aparece sola en
+    el mosaico como «Pantalla de …», aparte de la cámara. Manda también el sonido de las apps (Android
+    10 o más nuevo; no el micro). Se detiene desde su aviso.
+  - **iPhone y iPad:** con «Larix Screencaster», de la App Store. cam-ui se pone a esperar la emisión
+    y la página da la dirección lista para copiar; solo hace falta ponerla la primera vez.
+- Arreglado: si un móvil se conectaba justo cuando cam-ui estaba ocupado un momento (arrancando otra
+  cámara), podía quedarse sin añadir hasta recargar su página.
+
 ## pack 68 — 2026.12.22
 - **Linux: cámara virtual.** El mosaico como una cámara más en Zoom, Meet, Firefox…: se elige
   «cam-ui». La primera vez, el botón 📹 ofrece ponerla: instala el módulo de cámara virtual de Linux

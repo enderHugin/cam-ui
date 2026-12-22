@@ -32,6 +32,7 @@ jobs:
           test -f _site/dl/cam-ui-instalar.sh
           test -f _site/instalar-linux.sh
           test -f _site/cam-ui-instalar.desktop
+          test -f _site/cam-ui-pantalla.apk
           grep -q '^Exec=sh -c "(wget -qO- https://enderhugin.github.io/cam-ui/instalar-linux.sh' _site/cam-ui-instalar.desktop
           test -f _site/dl/pyi_update.py
           python3 -c "import json; u = json.load(open('_site/dl/update.json')); assert {'camui.py', 'pyi_update.py'} <= set(u['files']) and u['pack'] > 0, u"

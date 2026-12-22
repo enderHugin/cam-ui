@@ -36,7 +36,7 @@ Secure Boot hay que registrar la clave de DKMS con `mokutil`) y «Pantalla de es
 monitor por «Pantalla N» con RandR; en Wayland, no).
 
 Lo que llega por la red funciona igual que en Windows: la cámara del móvil (iPhone, Android) con su
-sonido, compartir la pantalla desde el navegador de otro equipo, ScreenStream (Android), Larix u OBS
+sonido, compartir la pantalla desde el navegador de otro equipo o con la app de Android, Larix u OBS
 (iPhone, RTMP), otro cam-ui de la red y las cámaras de red. Una diferencia: Linux no deja a un usuario
 normal usar los puertos 80 y 443, así que las direcciones llevan su número (`https://equipo.local:8555/movil`
 en vez de `https://equipo.local/movil`). Puertos: 8555 (móvil, https), 8554 (en la red), 8557 (otros
@@ -125,12 +125,16 @@ cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para 
     «Cámara del móvil» (entrando con la contraseña), botón «🖥️ Compartir la pantalla» — la
     pantalla entera, una ventana o una pestaña, con su sonido si se marca «compartir el audio» (si
     no, el del micro). Sigue mandando aunque esa página quede tapada.
-  - **Android**: los navegadores de los móviles no dejan compartir la pantalla; con la app
-    ScreenStream (gratis, código abierto) en modo MJPEG basta añadir como cámara de red la
+  - **Android** (pack 69): en la misma página de la cámara del móvil, botón «Compartir la pantalla
+    de este móvil». Los navegadores de los móviles no pueden copiar la pantalla, así que lo hace una
+    app pequeña que se descarga ahí mismo la primera vez (`site/cam-ui-pantalla.apk`, código en
+    `android/`; Android 7 o más nuevo; con el sonido de las apps desde Android 10). También sirve
+    ScreenStream (gratis, código abierto): en modo MJPEG basta añadir como cámara de red la
     dirección que enseña (`http://IP:8080`; cam-ui encuentra la imagen sola), o en modo RTSP
     `rtsp://IP:8554/screen`, también con su sonido.
   - **iPhone/iPad**: con la app Larix Screencaster (gratis; el plan gratuito corta a los 5
-    minutos) u OBS: en «Añadir cámara de red», «📡 Recibir una emisión» prepara la dirección que
+    minutos): el mismo botón de la página del móvil deja cam-ui esperando y da la dirección lista
+    para copiar (pack 69). A mano, también con OBS: en «Añadir cámara de red», «📡 Recibir una emisión» prepara la dirección que
     hay que poner en la app (`rtmp://IP-de-este-PC:1935/live/iphone`) y cam-ui la espera; con su
     sonido. Solo con el motor nuevo.
 - Cámara del móvil, sin instalar nada y siempre activa (no hay que encenderla a mano): pestaña
