@@ -44,6 +44,11 @@ class FakeV4L2:
     def ioctl(self, fd, req, st):
         path = os.readlink("/proc/self/fd/%d" % fd)
         dev = self.nodes.get(os.path.basename(path))
+        if dev is None and os.path.exists(path + ".json"):
+            # (un nodo creado desde fuera, p. ej. por un «modprobe v4l2loopback» de mentira)
+            import json
+            with open(path + ".json") as f:
+                dev = json.load(f)
         if dev is None:
             return False
         V = self.V
@@ -55,9 +60,14 @@ class FakeV4L2:
                 getattr(st, f)[:len(b)] = list(b)
             st.capabilities = CAP_VIDEO | CAP_META | CAP_STREAMING | EXT_PIX | CAP_DEVICE_CAPS
             st.device_caps = (CAP_META if dev.get("meta") else CAP_VIDEO) | CAP_STREAMING | EXT_PIX
+            if dev.get("loopback"):
+                # v4l2loopback con exclusive_caps=1: solo «salida» hasta que alguien le manda
+                # imagen; entonces, también «captura»
+                st.device_caps = (CAP_VIDEO if dev.get("streaming") else 0) | 0x2 | CAP_STREAMING
+                st.capabilities = st.device_caps | CAP_DEVICE_CAPS
             return True
         if req == V["ENUM_FMT"]:
-            if dev.get("meta") or st.type != 1 or st.index >= len(dev["formats"]):
+            if dev.get("meta") or st.type != 1 or st.index >= len(dev.get("formats", [])):
                 return False
             st.pixelformat = fourcc(dev["formats"][st.index][0])
             return True

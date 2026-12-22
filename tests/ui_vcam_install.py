@@ -32,6 +32,7 @@ from tkinter import ttk
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import camui  # noqa: E402
+camui.DEV_OS = "windows"   # (pack 68) esto es lo de OBS, de Windows (en Linux: ui_linux_vcam)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOME = os.path.join(HERE, "_ui_vcam_install_home")

@@ -1,5 +1,16 @@
 # Novedades de cam-ui
 
+## pack 68 — 2026.12.22
+- **Linux: cámara virtual.** El mosaico como una cámara más en Zoom, Meet, Firefox…: se elige
+  «cam-ui». La primera vez, el botón 📹 ofrece ponerla: instala el módulo de cámara virtual de Linux
+  (v4l2loopback), pide tu contraseña una vez y queda puesta para cada arranque. Si el PC tiene
+  «Arranque seguro» (Secure Boot) y no deja cargar el módulo, cam-ui explica cómo registrarlo.
+  También en el menú de la bandeja.
+- **Linux: «Pantalla de este PC».** En escritorios X11 (XFCE, MATE, Cinnamon…), como en Windows: con
+  varios monitores, cada «Pantalla N» es el suyo. En Wayland (GNOME, KDE por defecto) aún no.
+- Linux: ya no sale en el registro el aviso «no se pudo pedir que no se suspenda el equipo» cuando
+  sí se había pedido (pasaba al reiniciarse la vista previa).
+
 ## pack 67 — 2026.12.21
 - **Versión para Linux** (hecha para Debian 12 con XFCE; vale también en Ubuntu, Mint…). Se instala
   pegando en una terminal `wget -qO- https://enderhugin.github.io/cam-ui/instalar-linux.sh | bash`:

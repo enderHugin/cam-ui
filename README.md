@@ -28,8 +28,12 @@ menú de aplicaciones; para quitarlo, `bash ~/.local/share/cam-ui/uninstall.sh`.
 En Linux (pack 67): cámaras V4L2 (nombres, puertos y modos se preguntan al driver), micros de PulseAudio
 (o PipeWire), mosaico, grabar, móviles y cámaras de red, «Propiedades del driver» con `qv4l2` (se ofrece
 instalarlo), icono en la bandeja (en XFCE, MATE…: X11 con python-xlib; al pulsarlo, el menú de cam-ui),
-«Arrancar con Linux» (`~/.config/autostart`) y no suspender mientras graba (`systemd-inhibit`). Aún no:
-cámara virtual (v4l2loopback) ni «Pantalla de este PC».
+«Arrancar con Linux» (`~/.config/autostart`) y no suspender mientras graba (`systemd-inhibit`).
+Desde el pack 68, también la cámara virtual (v4l2loopback: un dispositivo «cam-ui», /dev/video42, con
+`exclusive_caps=1`; la primera vez cam-ui ofrece instalar `v4l2loopback-dkms` y dejar
+`/etc/modprobe.d/cam-ui-camara-virtual.conf` y `/etc/modules-load.d/cam-ui-camara-virtual.conf`; con
+Secure Boot hay que registrar la clave de DKMS con `mokutil`) y «Pantalla de este PC» (x11grab, un
+monitor por «Pantalla N» con RandR; en Wayland, no).
 
 Lo que llega por la red funciona igual que en Windows: la cámara del móvil (iPhone, Android) con su
 sonido, compartir la pantalla desde el navegador de otro equipo, ScreenStream (Android), Larix u OBS

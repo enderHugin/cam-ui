@@ -52,6 +52,7 @@ def session(step):
     camui.PHONECAM_REUSE_STALE = 0.6
     DEVS = json.loads(os.environ["CAMUI_TEST_DEVS"])
     camui.list_devices = lambda: (camui.label_devices([dict(d) for d in DEVS]), [])
+    camui.SCREEN_CAPTURE = False           # (pack 68: en Linux con X11 saldría «Pantalla de este PC»)
 
     root = tk.Tk()
     root.withdraw()
@@ -72,7 +73,7 @@ def session(step):
         DEVS[:] = [cam(n) for n in names]
         app._refresh_devices()
         assert pump(lambda: not app.busy and
-                    sorted(d["label"] for d in app.vdevs if not d.get("net")) ==
+                    sorted(d["label"] for d in app.vdevs if not d.get("net") and not d.get("screen")) ==
                     sorted(d["name"] for d in camui.label_devices([dict(d) for d in DEVS])), 10)
         root.update()
 

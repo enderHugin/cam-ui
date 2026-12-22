@@ -218,8 +218,12 @@ try:
 
     # 6) lo demás
     SAID.clear()
-    app.toggle_vcam()
-    assert SAID and SAID[0][0] == "showinfo" and "Linux" in SAID[0][2] and not app.vcam_on, SAID
+    app.toggle_vcam()          # (pack 68: sin v4l2loopback, ofrece ponerla; ver ui_linux_vcam)
+    root.update()
+    vd = getattr(app, "_vcam_dlg_info", None)
+    assert vd and vd["top"].winfo_exists() and vd["buttons"] == ["Poner la cámara virtual"] and \
+        not app.vcam_on and not SAID, (vd, SAID)
+    vd["top"].destroy()
     assert root.title().startswith("cam-ui ·"), root.title()
     fam = tkfont.Font(family=camui.UI_FONT, size=-15).actual()["family"]
     assert fam == "DejaVu Sans" and tkfont.Font(family=camui.MONO_FONT).actual()["family"] == \
@@ -236,7 +240,7 @@ try:
     app._menu_fill("Herramientas")
     labs = [m.entrycget(i, "label") for i in range(m.index("end") + 1) if m.type(i) == "command"]
     assert "No arrancar con Linux" in labs
-    print("6) cámara virtual: «todavía no está en la versión para Linux»; título «cam-ui», fuente "
+    print("6) cámara virtual: ofrece ponerla (v4l2loopback); título «cam-ui», fuente "
           "{0}, icono de ventana; «Arrancar con Linux» crea ~/.config/autostart/cam-ui.desktop OK".format(fam))
 finally:
     try:

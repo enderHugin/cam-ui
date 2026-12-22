@@ -56,6 +56,7 @@ import html
 import http.server
 import http.client
 import urllib.parse
+import shlex
 import shutil
 import tempfile
 import webbrowser
@@ -113,8 +114,8 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
-APP_VERSION = "2026.12.21"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 67                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_VERSION = "2026.12.22"            # ha de coincidir con el archivo VERSION del repositorio
+APP_PACK = 68                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -523,12 +524,115 @@ def v4l2_query(path):
         os.close(fd)
 
 
+# (pack 68) La cámara virtual de cam-ui en Linux: un dispositivo de v4l2loopback con nombre «cam-ui»
+# (/dev/video42), que Zoom, Meet, Firefox... ven como una cámara más. cam-ui no la lista entre las
+# suyas (se vería a sí mismo).
+VCAM_LINUX_NAME = "cam-ui"
+VCAM_LINUX_NR = 42
+VCAM_LINUX_CONF = "cam-ui-camara-virtual.conf"
+
+
+def _is_own_vcam(q):
+    return bool(q) and q.get("driver") == "v4l2 loopback" and q.get("name") == VCAM_LINUX_NAME
+
+
+def linux_vcam_device():
+    """/dev/videoN de la cámara virtual de cam-ui, o None si no está creada."""
+    for path in _v4l2_nodes():
+        if _is_own_vcam(v4l2_query(path)):
+            return path
+    return None
+
+
+def v4l2loopback_installed():
+    """¿Está el módulo v4l2loopback para este kernel (cargado o no)?"""
+    if os.path.isdir("/sys/module/v4l2loopback"):
+        return True
+    try:
+        base = os.path.join("/lib/modules", os.uname().release)
+        for _dp, _dn, fns in os.walk(base):
+            if any(f.startswith("v4l2loopback.ko") for f in fns):
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def linux_vcam_script():
+    """Lo que hay que hacer como administrador para tener la cámara virtual: instalar v4l2loopback
+    (si no está), dejarlo configurado para cada arranque y cargarlo ya. Escribe su salida en
+    $1.log y el resultado (0 = bien) en $1.rc."""
+    return """#!/bin/sh
+# camara-virtual.sh (cam-ui): la cámara virtual de cam-ui en Linux (v4l2loopback, «{name}»)
+PATH=$PATH:/usr/sbin:/usr/bin:/sbin:/bin
+ST="$1"
+ETC="${{CAMUI_ETC:-/etc}}"
+paso() {{
+  if ! modinfo v4l2loopback >/dev/null 2>&1; then
+    echo "Instalando v4l2loopback (el módulo de la cámara virtual)..."
+    apt-get update -qq || true
+    DEBIAN_FRONTEND=noninteractive apt-get install -y v4l2loopback-dkms "linux-headers-$(uname -r)" || \
+      DEBIAN_FRONTEND=noninteractive apt-get install -y v4l2loopback-dkms || return 1
+  fi
+  mkdir -p "$ETC/modprobe.d" "$ETC/modules-load.d"
+  echo "options v4l2loopback devices=1 video_nr={nr} card_label={name} exclusive_caps=1" > "$ETC/modprobe.d/{conf}"
+  echo "v4l2loopback" > "$ETC/modules-load.d/{conf}"
+  if lsmod | grep -q "^v4l2loopback "; then
+    modprobe -r v4l2loopback || echo "La cámara virtual de otro programa está en uso: ciérralo y vuelve a probar."
+  fi
+  modprobe v4l2loopback || return 1
+  echo "Listo: cámara virtual «{name}»."
+}}
+{{ paso; echo $? > "$ST.rc"; }} 2>&1 | tee "$ST.log"
+""".format(name=VCAM_LINUX_NAME, nr=VCAM_LINUX_NR, conf=VCAM_LINUX_CONF)
+
+
+def linux_secure_boot():
+    """True si el PC arranca con Secure Boot (Debian no deja cargar módulos sin firmar)."""
+    try:
+        for n in os.listdir("/sys/firmware/efi/efivars"):
+            if n.startswith("SecureBoot-"):
+                with open(os.path.join("/sys/firmware/efi/efivars", n), "rb") as f:
+                    return f.read()[-1:] == b"\x01"
+    except Exception:
+        pass
+    return False
+
+
+def start_root_script(script, args=()):
+    """Ejecuta un script de sh como administrador: con la ventana de contraseña del escritorio
+    (pkexec) o en una terminal (sudo, o su). No espera. (True, cómo) o (False, por qué)."""
+    q = " ".join(shlex.quote(a) for a in [script] + list(args))
+    if shutil.which("pkexec"):
+        try:
+            subprocess.Popen(["pkexec", "sh", script] + list(args), stdin=subprocess.DEVNULL,
+                             start_new_session=True)
+            return True, "pkexec"
+        except Exception as e:
+            log.info("pkexec: %r", e)
+    t = linux_terminal()
+    if not t:
+        return False, "no hay terminal"
+    sh = ('if sudo -n true 2>/dev/null || id -nG | grep -qw -e sudo -e admin -e wheel; then '
+          'sudo sh {0}; else echo "(contraseña de root)"; su -c "sh {0}"; fi; '
+          'echo; echo "Pulsa Intro para cerrar."; read x').format(q.replace('"', '\\"'))
+    args_t = [t, "--disable-server", "-x", "sh", "-c", sh] if t == "xfce4-terminal" else \
+        ([t, "--", "sh", "-c", sh] if t == "gnome-terminal" else [t, "-e", "sh", "-c", sh])
+    try:
+        subprocess.Popen(args_t, stdin=subprocess.DEVNULL, start_new_session=True)
+        return True, t
+    except Exception as e:
+        return False, repr(e)
+
+
 def v4l2_list_cameras():
     """[{name, alt, dev}] de las cámaras (los /dev/videoN que dan imagen: una webcam USB crea
     también otro de «metadatos», que no). dev es lo que se le pasa a ffmpeg."""
     out = []
     for path in _v4l2_nodes():
         q = v4l2_query(path)
+        if _is_own_vcam(q):
+            continue                          # (la cámara virtual de cam-ui)
         if q and q["capture"]:
             out.append({"name": q["name"], "alt": q["alt"] or path, "dev": path})
     return out
@@ -1367,8 +1471,17 @@ def _offline_lavfi(w, h, fps, label):
 # output not supported»: portátiles con dos tarjetas gráficas, escritorio remoto...). Antes se
 # reintentaba lo mismo una y otra vez y la pantalla no salía nunca; ahora se prueba una vez y, si
 # no va, gdigrab (copia lo que se ve con la CPU: algo más de trabajo, pero va en todos).
+# (pack 68) En Linux, x11grab, en sesiones X11 (XFCE, MATE, Cinnamon...): cada monitor por su
+# trozo del escritorio (RandR). En Wayland (GNOME, KDE por defecto) x11grab solo vería negro: no
+# se ofrece.
 SCREEN_OS = sys.platform
-SCREEN_CAPTURE = SCREEN_OS == "win32"
+
+
+def _x11_session():
+    return bool(os.environ.get("DISPLAY")) and os.environ.get("XDG_SESSION_TYPE", "x11") != "wayland"
+
+
+SCREEN_CAPTURE = SCREEN_OS == "win32" or (DEV_OS == "linux" and _x11_session())
 SCREEN_FPS = 30
 SCREEN_SPEC = "pantalla:"
 _DDAGRAB = {}
@@ -1460,6 +1573,35 @@ def _win_monitors():
         return []
 
 
+def _x11_monitors():
+    """[(x, y, ancho, alto)] de cada monitor en X11 (el principal primero), o []."""
+    mons = []
+    try:
+        from Xlib import display
+        d = display.Display()
+        try:
+            r = d.screen().root.xrandr_get_monitors()
+            mons = [(m.x, m.y, m.width_in_pixels, m.height_in_pixels, bool(m.primary))
+                    for m in r.monitors]
+        finally:
+            d.close()
+    except Exception as e:
+        log.info("monitores (RandR, python-xlib): %r", e)
+    if not mons:
+        try:                              # sin python-xlib: xrandr --listmonitors
+            out = subprocess.run(["xrandr", "--listmonitors"], capture_output=True, text=True,
+                                 timeout=5).stdout
+            for line in out.splitlines():
+                m = re.search(r"(\+\*?)\S*\s+(\d+)/\d+x(\d+)/\d+\+(-?\d+)\+(-?\d+)", line)
+                if m:
+                    mons.append((int(m.group(4)), int(m.group(5)), int(m.group(2)), int(m.group(3)),
+                                 "*" in m.group(1)))
+        except Exception:
+            pass
+    mons.sort(key=lambda t: (not t[4], t[0], t[1]))
+    return [t[:4] for t in mons]
+
+
 def list_screens(ffmpeg=None):
     """Las pantallas de este PC que se pueden poner en el mosaico, como dispositivos de la lista
     de cámaras (con "screen": True)."""
@@ -1476,7 +1618,10 @@ def list_screens(ffmpeg=None):
             return [dev(SCREEN_SPEC + str(i), "Pantalla {0}".format(i + 1)) for i in range(len(mons))]
         return [dev(SCREEN_SPEC, "Pantalla de este PC")]
     if os.environ.get("DISPLAY"):
-        return [dev(SCREEN_SPEC, "Pantalla de este PC")]
+        mons = _x11_monitors()
+        if len(mons) <= 1:
+            return [dev(SCREEN_SPEC + "0", "Pantalla de este PC")]
+        return [dev(SCREEN_SPEC + str(i), "Pantalla {0}".format(i + 1)) for i in range(len(mons))]
     return []
 
 
@@ -1496,8 +1641,15 @@ def _screen_input(spec):
             g += ["-offset_x", str(x), "-offset_y", str(y),
                   "-video_size", "{0}x{1}".format(w - w % 2, h - h % 2)]
         return g + ["-i", "desktop"]
-    return ["-f", "x11grab", "-framerate", fps, "-draw_mouse", "1",
-            "-i", os.environ.get("DISPLAY", ":0")]
+    disp = os.environ.get("DISPLAY", ":0")
+    g = ["-f", "x11grab", "-framerate", fps, "-draw_mouse", "1"]
+    mons = _x11_monitors() if idx.isdigit() else []
+    if len(mons) > 1 and int(idx) < len(mons):
+        # (pack 68) con varios monitores, solo el suyo: su trozo del escritorio
+        x, y, w, h = mons[int(idx)]
+        return g + ["-video_size", "{0}x{1}".format(w - w % 2, h - h % 2),
+                    "-i", "{0}+{1},{2}".format(disp, x, y)]
+    return g + ["-i", disp]
 
 
 def _dshow_input(kind, spec, opt=None, timeout_us=None):
@@ -2154,7 +2306,11 @@ class VirtualCam:
             if fmt is None:
                 continue
             try:
-                cam = mod.Camera(int(w), int(h), float(fps), fmt=fmt)
+                if getattr(self, "linux_device", None):     # (Linux: la de cam-ui, v4l2loopback)
+                    cam = mod.Camera(int(w), int(h), float(fps), fmt=fmt, device=self.linux_device,
+                                     backend="v4l2loopback")
+                else:
+                    cam = mod.Camera(int(w), int(h), float(fps), fmt=fmt)
             except Exception as e:
                 log.warning("cámara virtual: formato %s rechazado: %s", name, e)
                 first = first or e
@@ -12042,7 +12198,10 @@ class CamApp:
         m.add_separator()
         m.add_command(label="■  Parar grabación" if self.recording else "●  Grabar",
                       command=lambda: q.append(("rec", None)))
-        self._tray_vars = [tk.BooleanVar(value=self.ipout_on), tk.BooleanVar(value=self.startup_on)]
+        self._tray_vars = [tk.BooleanVar(value=self.ipout_on), tk.BooleanVar(value=self.startup_on),
+                           tk.BooleanVar(value=self.vcam_on)]
+        m.add_checkbutton(label="Cámara virtual", variable=self._tray_vars[2],
+                          command=lambda: q.append(("vcam", None)))
         m.add_checkbutton(label="En la red", variable=self._tray_vars[0],
                           command=lambda: q.append(("ip", None)))
         m.add_command(label="Abrir en VLC (Chromecast)", command=lambda: q.append(("vlc", None)),
@@ -13282,8 +13441,10 @@ class CamApp:
                        "el paquete pyvirtualcam. Solo vídeo, sin audio; el mosaico se centra con "
                        "barras negras en 16:9. Solo un programa puede usar esa cámara a la vez."
                   if os.name == "nt" else
-                  "Ofrece el mosaico como una cámara más para Zoom, Meet… En la versión para Linux "
-                  "todavía no está."
+                  "Ofrece el mosaico como una cámara más: en Zoom, Meet, Firefox… se elige «cam-ui». "
+                  "También en la bandeja y, en compacto y mini, el botón 📹. La primera vez pone el "
+                  "módulo de cámara virtual de Linux (v4l2loopback; pide tu contraseña). Solo vídeo, "
+                  "sin audio; el mosaico se centra con barras negras en 16:9."
                   ).grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=(0, 4))
         nf = ttk.Labelframe(tab, text="En la red (verlo desde otro equipo o móvil)")
         nf.pack(fill="x", **pad)
@@ -16217,12 +16378,23 @@ class CamApp:
 
     def _vcam_enable(self, quiet=False):
         """Abre la cámara virtual de OBS. quiet: al arrancar, sin diálogos. True si queda activa."""
-        if DEV_OS != "windows" and self.vcam._module is None:
+        if DEV_OS not in ("windows", "linux") and self.vcam._module is None:
             if not quiet:
                 messagebox.showinfo("Cámara virtual", "La cámara virtual (el mosaico como cámara "
-                                    "para Zoom, Meet…) todavía no está en la versión para Linux.")
+                                    "para Zoom, Meet…) todavía no está en esta versión.")
             self._refresh_buttons()
             return False
+        if DEV_OS == "linux":
+            # (pack 68) la de cam-ui (v4l2loopback): si no está, se ofrece ponerla
+            dev = linux_vcam_device()
+            self.vcam.linux_device = dev
+            if not dev:
+                self._refresh_buttons()
+                if quiet:
+                    self._later_status("Cámara virtual: falta ponerla en este PC (botón 📹).")
+                else:
+                    self._vcam_linux_problem(None)
+                return False
         mod = self.vcam._module or load_pyvirtualcam()
         if mod is None:
             if quiet:
@@ -16240,14 +16412,18 @@ class CamApp:
             self._refresh_buttons()
             if quiet:
                 self._later_status("No se pudo abrir la cámara virtual (¿OBS instalado?). Pulsa 📹 para "
-                                   "ponerla.")
+                                   "ponerla." if DEV_OS == "windows" else
+                                   "No se pudo abrir la cámara virtual: pulsa 📹 para ver qué pasa.")
+            elif DEV_OS == "linux":
+                self._vcam_linux_problem(e)
             else:
                 self._vcam_problem(e)
             return False
         self.vcam_on = True
         self.paused = False
         self._vcam_changed("Cámara virtual activa: «{0}» {1}×{2}.".format(
-            self.vcam.device or "OBS Virtual Camera", w, h), quiet)
+            VCAM_LINUX_NAME if DEV_OS == "linux" else (self.vcam.device or "OBS Virtual Camera"),
+            w, h), quiet)
         return True
 
     def _vcam_disable(self, why=None):
@@ -16275,6 +16451,123 @@ class CamApp:
 
     def _later_status(self, txt):
         self.root.after(2500, lambda: self._set_status(txt))
+
+    def _vcam_linux_problem(self, err):
+        """(pack 68, Linux) La cámara virtual no está (o no se abre): una ventana que ofrece ponerla
+        -- instalar v4l2loopback si hace falta y crear la cámara «cam-ui» (pide la contraseña) -- y,
+        hecho, la activa sola. Si el PC tiene Secure Boot y no deja cargar el módulo, lo explica."""
+        old = getattr(self, "_vcam_dlg", None)
+        if old is not None:
+            try:
+                old.destroy()
+            except Exception:
+                pass
+        dev = linux_vcam_device()
+        installed = v4l2loopback_installed()
+        top = tk.Toplevel(self.root)
+        self._vcam_dlg = top
+        top.title("Cámara virtual")
+        top.configure(bg=BG)
+        top.transient(self.root)
+        top.resizable(False, False)
+        frm = ttk.Frame(top)
+        frm.pack(fill="both", expand=True, padx=16, pady=14)
+        if dev and err is not None:
+            kind = "other"
+            txt = ("La cámara virtual «{0}» está, pero no se pudo abrir:\n\n{1}\n\nSi otro programa "
+                   "está enviando imagen a ella, ciérralo.").format(VCAM_LINUX_NAME, str(err).strip()[-300:])
+        else:
+            kind = "install" if not installed else "load"
+            txt = ("Para ofrecer el mosaico como una cámara más (Zoom, Meet, Firefox…) Linux necesita "
+                   "su módulo de cámara virtual (v4l2loopback). " +
+                   ("No está instalado en este PC: se instala desde Debian y " if not installed else
+                    "Está instalado, falta crear la cámara: ") +
+                   "aparecerá como «{0}» en esos programas.\n\nPide tu contraseña una vez; "
+                   "luego queda puesta en cada arranque.".format(VCAM_LINUX_NAME))
+        ttk.Label(frm, text=txt, wraplength=440, justify="left").pack(anchor="w")
+        prog = ttk.Label(frm, text="", style="Muted.TLabel", wraplength=440, justify="left")
+        prog.pack(anchor="w", pady=(8, 0))
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", pady=(12, 0))
+        acts = []
+        st = os.path.join(os.path.dirname(APP_FILE), "camara-virtual")
+        info = {"tries": 0}
+
+        def failed(msg):
+            log.warning("cámara virtual (Linux): %s", msg[-400:])
+            sb = "key was rejected" in msg.lower() or (
+                "operation not permitted" in msg.lower() and linux_secure_boot())
+            if sb:
+                prog.config(text="Tu PC arranca con «Arranque seguro» (Secure Boot) y no deja cargar el "
+                                 "módulo hasta registrar su firma: en una terminal, «sudo mokutil --import "
+                                 "/var/lib/dkms/mok.pub» (inventa una contraseña), reinicia, elige «Enroll "
+                                 "MOK» en la pantalla azul y escribe esa contraseña. Luego vuelve a pulsar 📹.")
+            else:
+                prog.config(text="No se pudo: " + (msg.strip().splitlines() or ["?"])[-1][-300:])
+            for b in acts:
+                b.state(["!disabled"])
+
+        def wait():
+            if not top.winfo_exists():
+                return
+            if linux_vcam_device():
+                top.destroy()
+                self._set_status("Cámara virtual «{0}» puesta.".format(VCAM_LINUX_NAME))
+                self.root.after(300, self._vcam_enable)
+                return
+            try:
+                with open(st + ".rc") as f:
+                    rc = f.read().strip()
+            except OSError:
+                rc = ""
+            if rc and rc != "0":
+                try:
+                    with open(st + ".log", encoding="utf-8", errors="replace") as f:
+                        msg = f.read()
+                except OSError:
+                    msg = "código {0}".format(rc)
+                failed(msg)
+                return
+            info["tries"] += 1
+            if info["tries"] < 900:
+                top.after(1000, wait)
+
+        def setup():
+            script = st + ".sh"
+            try:
+                for ext in (".rc", ".log"):
+                    if os.path.exists(st + ext):
+                        os.remove(st + ext)
+                with open(script, "w", encoding="utf-8") as f:
+                    f.write(linux_vcam_script())
+            except OSError as e:
+                failed(str(e))
+                return
+            ok, how = start_root_script(script, [st])
+            log.info("cámara virtual (Linux): %s %s", ok, how)
+            if not ok:
+                prog.config(text="No se pudo abrir la ventana de contraseña ({0}). En una terminal: "
+                                 "sudo sh {1} {2}".format(how, script, st))
+                return
+            prog.config(text="Poniéndola… escribe tu contraseña en la ventana que se ha abierto (la "
+                             "primera vez tarda un par de minutos: instala el módulo).")
+            for b in acts:
+                b.state(["disabled"])
+            info["tries"] = 0
+            top.after(1000, wait)
+        ttk.Button(btns, text="Cerrar", command=top.destroy).pack(side="right")
+        if kind in ("install", "load"):
+            acts.append(ttk.Button(btns, text="Poner la cámara virtual", style="Accent.TButton",
+                                   command=setup))
+        for b in acts:
+            b.pack(side="left", padx=(0, 6))
+        top.bind("<Escape>", lambda e: top.destroy())
+        try:
+            _center_over(top, self.root)
+        except Exception:
+            pass
+        self._vcam_dlg_info = dict(top=top, kind=kind, text=txt, prog=prog, acts=acts, setup=setup,
+                                   buttons=[str(b.cget("text")) for b in acts], st=st)
 
     def _vcam_problem(self, err):
         """(pack 65) No se pudo abrir la cámara virtual: en vez de un mensaje con una dirección

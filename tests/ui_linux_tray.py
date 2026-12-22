@@ -80,7 +80,7 @@ try:
                 app._tray_menu.winfo_ismapped(), 10), "no salió el menú"
     m = app._tray_menu
     labs = [m.entrycget(i, "label") for i in range(m.index("end") + 1) if m.type(i) != "separator"]
-    for want in ("Mostrar cam-ui", "Modo normal", "●  Grabar", "En la red", "Iniciar con Linux",
+    for want in ("Mostrar cam-ui", "Modo normal", "●  Grabar", "Cámara virtual", "En la red", "Iniciar con Linux",
                  "Reiniciar cámaras (pánico)", "Buscar actualizaciones...", "Salir"):
         assert want in labs, (want, labs)
     x, y = m.winfo_rootx(), m.winfo_rooty()
