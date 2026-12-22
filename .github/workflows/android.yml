@@ -1,0 +1,42 @@
+# android.yml
+# La app de Android que comparte la pantalla del móvil con cam-ui: se construye y se prueba en emuladores
+# de verdad (Android 9, sin sonido de apps; 12; 14 y 15, con sus permisos nuevos). No publica nada.
+name: App de Android
+on:
+  push:
+    paths: ["android/**", ".github/workflows/android.yml"]
+  workflow_dispatch:
+jobs:
+  emulador:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [28, 31, 34, 35]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          pip install -q numpy pillow cryptography
+          sudo apt-get install -y -qq python3-tk ffmpeg > /dev/null
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          bash android/construir.sh app.apk
+      - uses: reactivecircus/android-emulator-runner@v2
+        env:
+          CAPTURAS: capturas
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: python android/prueba_emulador.py app.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas-${{ matrix.api }}
+          path: capturas

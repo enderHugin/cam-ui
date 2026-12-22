@@ -1,0 +1,152 @@
+# prueba_emulador.py
+"""La app de Android de verdad (el APK) en un emulador, contra el cam-ui de verdad (su servidor de móviles).
+La ejecuta GitHub (.github/workflows/android.yml), que tiene aceleración para el emulador; en un PC, con
+un emulador o un móvil conectado por adb:   python3 android/prueba_emulador.py cam-ui-pantalla.apk
+
+1) se instala y se abre con el enlace de la página; se aceptan los permisos y «compartir»;
+2) llega la pantalla (la que se ve: se compara con una captura de adb), con su forma, y sonido;
+3) con la app tapada por otra (Ajustes), sigue llegando, y es lo que hay ahora en la pantalla;
+4) al girar el móvil, la imagen que llega también gira;
+5) «parar» deja de compartir."""
+import io
+import os
+import re
+import sys
+import time
+import tempfile
+import subprocess
+from collections import deque
+
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import camui  # noqa: E402
+
+OUT = os.environ.get("CAPTURAS", tempfile.mkdtemp())
+os.makedirs(OUT, exist_ok=True)
+HOME = tempfile.mkdtemp()
+for n_ in ("PHONECAM_CERT_FILE", "PHONECAM_KEY_FILE", "PHONECAM_CA_CERT_FILE", "PHONECAM_CA_KEY_FILE"):
+    setattr(camui, n_, os.path.join(HOME, n_.lower() + ".pem"))
+camui.PHONECAM_DEVICES_FILE = os.path.join(HOME, "devices.json")
+PKG = camui.PHONE_APP_ID
+
+
+def adb(*a, binary=False):
+    r = subprocess.run(["adb"] + list(a), capture_output=True, timeout=120)
+    return r.stdout if binary else (r.stdout + r.stderr).decode("utf-8", "replace")
+
+
+def shot(name):
+    im = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p", binary=True))).convert("RGB")
+    im.save(os.path.join(OUT, name + ".png"))
+    return im
+
+
+def tap(*texts, secs=20):
+    """Toca el botón con uno de esos textos."""
+    t = time.time() + secs
+    while time.time() < t:
+        adb("shell", "uiautomator", "dump", "/sdcard/u.xml")
+        x = adb("shell", "cat", "/sdcard/u.xml")
+        for w in texts:
+            m = re.search(r'<node[^>]*text="' + w + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x, re.I)
+            if m:
+                a = [int(v) for v in m.groups()]
+                adb("shell", "input", "tap", str((a[0] + a[2]) // 2), str((a[1] + a[3]) // 2))
+                time.sleep(1)
+                return w
+        time.sleep(1)
+    return None
+
+
+def until(cond, secs):
+    t = time.time() + secs
+    while time.time() < t:
+        if cond():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+hub = camui.PhoneCamHub(deque(), deque())
+hub.start(8555)
+sid = hub.new_session("Android")
+s2 = hub.screen_session(sid, "Pantalla de Android", "127.0.0.1")
+frame = lambda: Image.open(io.BytesIO(hub.latest(s2)[0])).convert("RGB")
+
+
+def like(a, b):
+    """Diferencia media (0-255) entre dos imágenes, a tamaño pequeño."""
+    k = (90, 160)
+    return float(np.abs(np.asarray(a.resize(k), float) - np.asarray(b.resize(k), float)).mean())
+
+
+try:
+    sdk = int(adb("shell", "getprop", "ro.build.version.sdk").strip())
+    print("Android API", sdk)
+    adb("uninstall", PKG)
+    r = adb("install", sys.argv[1])
+    assert "Success" in r, r
+    link = "camui://pantalla?b=https%3A%2F%2F10.0.2.2%3A8555&s={0}&f={1}&n=PC&q=auto&v=1".format(s2, hub.cert_fp)
+    print(adb("shell", "am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '" + link + "'"))
+    while True:
+        w = tap("While using the app", "Allow", "Start now", "Start", "Share screen", "Next", "A single app", secs=12)
+        print("   toca:", w)
+        if w == "A single app":                 # Android 14: elegir la pantalla entera
+            tap("Entire screen", "Share entire screen")
+        if w is None or hub.latest(s2)[1] > 0:
+            break
+    shot("1_app")
+    assert until(lambda: hub.latest(s2)[1] > 5, 30), "no llega nada"
+    print("1) instalada, abierta con el enlace, permisos dados y compartiendo OK")
+
+    time.sleep(3)
+    a, b = shot("2_adb"), frame()
+    b.save(os.path.join(OUT, "2_llega.png"))
+    assert abs(a.width / a.height - b.width / b.height) < 0.02 and like(a, b) < 12, (a.size, b.size, like(a, b))
+    n0, t0 = hub.latest(s2)[1], time.time()
+    snd = hub._sessions[s2].get("audio")
+    assert sdk < 29 or snd is not None, "sin sonido"
+    print("2) llega lo que se ve en la pantalla ({0}x{1}; diferencia {2:.1f}){3} OK".format(
+        b.width, b.height, like(a, b), ", y el sonido" if snd else ""))
+
+    adb("shell", "am", "start", "-a", "android.settings.SETTINGS")
+    time.sleep(3)
+    for _i in range(6):                          # moviéndose, para contar fotogramas
+        adb("shell", "input", "swipe", "300", "1000", "300", "300", "400")
+        adb("shell", "input", "swipe", "300", "300", "300", "1000", "400")
+    n1, t1 = hub.latest(s2)[1], time.time()
+    time.sleep(3)
+    a, b = shot("3_adb"), frame()
+    b.save(os.path.join(OUT, "3_llega.png"))
+    assert like(a, b) < 12, like(a, b)
+    print("3) con la app tapada, sigue llegando lo que hay en la pantalla ({0:.1f} fotogramas/s en el emulador) "
+          "OK".format((n1 - n0) / (t1 - t0)))
+
+    adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
+    adb("shell", "settings", "put", "system", "user_rotation", "1")
+    assert until(lambda: frame().width > frame().height, 20), frame().size
+    time.sleep(3)
+    a, b = shot("4_adb"), frame()
+    b.save(os.path.join(OUT, "4_llega.png"))
+    assert abs(a.width / a.height - b.width / b.height) < 0.02 and like(a, b) < 15, (a.size, b.size, like(a, b))
+    print("4) girado: llega girada ({0}x{1}) OK".format(b.width, b.height))
+    adb("shell", "settings", "put", "system", "user_rotation", "0")
+
+    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+    assert tap("Detener"), "sin botón Detener"
+    time.sleep(3)
+    n = hub.latest(s2)[1]
+    time.sleep(3)
+    assert hub.latest(s2)[1] == n, "sigue mandando"
+    shot("5_parado")
+    print("5) «Detener» deja de compartir OK")
+    print("TODO OK prueba_emulador")
+finally:
+    try:
+        shot("9_final")
+    except Exception:
+        pass
+    with open(os.path.join(OUT, "logcat.txt"), "w") as f:
+        f.write(adb("logcat", "-d", "-t", "3000"))

@@ -4566,6 +4566,13 @@ PHONECAM_PORT_DEFAULT = 8555
 # más cerca de fluido y con más detalle.
 PHONECAM_FPS = 20
 PHONECAM_JPEG_QUALITY = 0.82
+# (pack 69) La pantalla del propio móvil, desde la misma página que su cámara. Ningún navegador de móvil
+# deja capturarla: en Android lo hace una app pequeña de cam-ui (carpeta android/ del repositorio), que
+# se abre desde la página con su conexión ya hecha y manda lo mismo que ella (/cam/ingest, /cam/audio);
+# en iPhone/iPad, Larix Screencaster hacia una emisión que cam-ui deja esperando (ver _is_listen_spec).
+PHONE_APP_URL = "https://enderhugin.github.io/cam-ui/cam-ui-pantalla.apk"
+PHONE_APP_ID = "io.github.enderhugin.camui.pantalla"
+PHONE_APP_VERSION = 1                      # el versionCode publicado (android/VERSION)
 PHONECAM_JPEG_MAX = 6 * 1024 * 1024    # tope de tamaño por fotograma recibido, contra abusos
 PHONECAM_STALE_SECONDS = 8             # sin fotogramas nuevos este tiempo: la cámara se da por caída
 PHONECAM_STATS_SECONDS = 5.0           # cada cuánto se anota en camui.log cómo llega cada móvil
@@ -4813,6 +4820,13 @@ button:disabled{opacity:.6}
      text-align:center;font-size:15px;line-height:1.5;background:#20242b;
      border:1px solid #4a4f58;border-radius:10px;padding:18px 22px}
 #big button{margin-top:14px}
+.panel{position:absolute;left:0;right:0;top:0;bottom:0;display:none;overflow:auto;background:#20242b;
+     padding:20px 22px;font-size:15px;line-height:1.45;z-index:5}
+.panel a{color:#9ecbff}
+.panel a.btn{display:inline-block;background:#2b2f36;color:#eee;border:1px solid #4a4f58;
+     border-radius:7px;padding:10px 18px;text-decoration:none}
+.panel input{width:100%;box-sizing:border-box;padding:9px;margin-bottom:8px;background:#111;color:#eee;
+     border:1px solid #4a4f58;border-radius:7px;font-size:14px}
 select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;padding:9px 8px;
        font-size:15px}
 </style></head>
@@ -4832,11 +4846,14 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
       <div style="font-size:13px;opacity:.8;margin-top:6px">La pantalla entera, una ventana o una
       pesta&ntilde;a; marca &laquo;compartir el audio&raquo; si quieres su sonido (si no, va el del
       micro).</div></div>
+    <div id="mscrwrap" style="display:none"><button class="mscreen">&#128241; Compartir la
+      pantalla de este m&oacute;vil</button></div>
     <div><button class="view">&#128250; Ver lo que sale del PC</button></div>
   </div>
   <div id="bar">
     <button id="flip">&#128260; Cambiar c&aacute;mara</button>
     <button id="toscreen" style="display:none">&#128421;&#65039; Pantalla</button>
+    <button class="mscreen" id="mtoscreen" style="display:none">&#128241; Pantalla</button>
     <button id="rescreen" style="display:none">&#128421;&#65039; Cambiar lo que se comparte</button>
     <button id="tocam" style="display:none">&#128247; C&aacute;mara</button>
     <button id="stop">&#9208;&#65039; Detener</button>
@@ -4847,6 +4864,34 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
       <option value="960">540p</option>
     </select>
     <button class="view">&#128250; Ver el PC</button>
+  </div>
+  <div id="mpanel" class="panel">
+    <div id="mandroid" style="display:none">
+      <b>La pantalla de este m&oacute;vil, en cam-ui</b>
+      <p>Los navegadores de los m&oacute;viles no pueden copiar la pantalla: lo hace una app
+      peque&ntilde;a de cam-ui.</p>
+      <p id="mfalta" style="display:none;color:#ffe7a8">Parece que a&uacute;n no est&aacute;
+      instalada: empieza por el paso 1.</p>
+      <p>1. Solo la primera vez: descarga la app, &aacute;brela e inst&aacute;lala. Android pedir&aacute;
+      permiso para instalar apps del navegador.</p>
+      <a class="btn" id="mapk" href="__PHONE_APP_URL__">&#11015;&#65039; Descargar la app</a>
+      <p>2. Compartir. Android pregunta si dejas ver la pantalla; se manda tambi&eacute;n el sonido de
+      las apps, no el micro.</p>
+      <a class="btn" id="mgo">&#9654;&#65039; Compartir ahora</a>
+    </div>
+    <div id="mios" style="display:none">
+      <b>La pantalla de este iPhone o iPad, en cam-ui</b>
+      <p>Safari no puede copiar la pantalla. Se hace con la app <b>Larix Screencaster</b> (gratis; en el
+      plan gratuito corta a los 5 minutos).</p>
+      <p>1. <a href="https://apps.apple.com/app/id1477313005" target="_blank">Inst&aacute;lala</a>.</p>
+      <p>2. Copia esta direcci&oacute;n; cam-ui ya la est&aacute; esperando:</p>
+      <input id="murl" readonly>
+      <button id="mcopy">Copiar</button>
+      <p>3. En Larix: ajustes &rsaquo; Connections &rsaquo; + , pega la direcci&oacute;n en URL y guarda.
+      Vuelve y toca el bot&oacute;n de emitir. (Solo hace falta la primera vez.)</p>
+    </div>
+    <p id="merr" style="color:#ffd9dc"></p>
+    <button id="mclose">Volver</button>
   </div>
 </div>
 <script>
@@ -4871,6 +4916,10 @@ var stream = null, timer = null, inflight = 0, seq = 0, facing = "environment", 
 // repite el último una vez por segundo, para que cam-ui no la dé por caída.
 var mode = "cam";
 var canScreen = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+var isAndroid = /Android/.test(navigator.userAgent);
+// (un iPad dice que es un Mac: se le nota en que tiene pantalla táctil)
+var isPhone = !canScreen && (isAndroid || /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+              (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
 var tickWorker = null, tickGen = 0, trackReader = null, newFrame = null;
 var lastBlob = null, lastSentAt = 0, lastFrameAt = 0;
 var scrAudio = true;   // pedir su sonido (algún navegador no lo admite y falla: entonces sin él)
@@ -5195,6 +5244,7 @@ function showButtons() {
   document.getElementById("flip").style.display = scr ? "none" : "";
   document.getElementById("toscreen").style.display = (!scr && canScreen) ? "" : "none";
   document.getElementById("rescreen").style.display = scr ? "" : "none";
+  document.getElementById("mtoscreen").style.display = isPhone ? "" : "none";
   document.getElementById("tocam").style.display = scr ? "" : "none";
 }
 
@@ -5286,6 +5336,47 @@ document.getElementById("tocam").onclick = function () {
   startCapture();
 };
 document.getElementById("stop").onclick = stopCapture;
+// ---- la pantalla de este móvil (pack 69): no desde el navegador (no pueden), sino con la app de
+// cam-ui (Android), que recibe por el enlace una conexión propia, o con Larix (iPhone, iPad)
+if (isPhone) { document.getElementById("mscrwrap").style.display = "block"; }
+var mpanel = document.getElementById("mpanel"), merr = document.getElementById("merr");
+function phoneScreen() {
+  merr.textContent = "";
+  document.getElementById(isAndroid ? "mandroid" : "mios").style.display = "block";
+  mpanel.style.display = "block";
+  document.getElementById("mgo").removeAttribute("href");
+  fetch("/cam/screen?sid=" + sid + "&kind=" + (isAndroid ? "android" : "ios"), {method: "POST"})
+    .then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.json(); })
+    .then(function (d) {
+      if (!d.ok) { merr.textContent = d.error; return; }
+      if (!isAndroid) { document.getElementById("murl").value = d.url; return; }
+      var q = "b=" + encodeURIComponent(location.origin) + "&s=" + d.sid + "&f=" + d.fp +
+              "&n=" + encodeURIComponent(pcName) + "&q=" + quality + "&v=__PHONE_APP_VERSION__";
+      // si la app no está, el navegador vuelve a esta misma página con «#falta»
+      document.getElementById("mgo").href = "intent://pantalla?" + q +
+        "#Intent;scheme=camui;package=__PHONE_APP_ID__;S.browser_fallback_url=" +
+        encodeURIComponent(location.href.split("#")[0] + "#falta") + ";end";
+    })
+    .catch(function () { merr.textContent = "Sin conexión con cam-ui. Recarga la página y prueba otra vez."; });
+}
+Array.prototype.forEach.call(document.querySelectorAll("button.mscreen"), function (b) { b.onclick = phoneScreen; });
+document.getElementById("mclose").onclick = function () { mpanel.style.display = "none"; };
+document.getElementById("mgo").onclick = function () { if (stream) { stopCapture(); } };
+document.getElementById("mcopy").onclick = function () {
+  var i = document.getElementById("murl"), b = this;
+  i.select(); i.setSelectionRange(0, 999);
+  var ok = function () { b.textContent = "Copiado ✓"; };
+  if (navigator.clipboard) { navigator.clipboard.writeText(i.value).then(ok, function () { document.execCommand("copy"); ok(); }); }
+  else { document.execCommand("copy"); ok(); }
+};
+function notInstalled() {
+  if (location.hash === "#falta" && isAndroid) {
+    phoneScreen();
+    document.getElementById("mfalta").style.display = "block";
+  }
+}
+window.addEventListener("hashchange", notInstalled);
+notInstalled();
 var qsel = document.getElementById("quality");
 qsel.value = quality;
 qsel.onchange = function () {
@@ -5318,7 +5409,9 @@ document.addEventListener("visibilitychange", function () {
 </script>
 </body></html>
 """
-_PHONECAM_HTML = _PHONECAM_HTML.replace("__PHONECAM_INFLIGHT__", str(PHONECAM_INFLIGHT)).replace(
+_PHONECAM_HTML = _PHONECAM_HTML.replace("__PHONE_APP_URL__", PHONE_APP_URL).replace(
+    "__PHONE_APP_ID__", PHONE_APP_ID).replace("__PHONE_APP_VERSION__", str(PHONE_APP_VERSION)).replace(
+    "__PHONECAM_INFLIGHT__", str(PHONECAM_INFLIGHT)).replace(
     "__PHONECAM_SLOW_FPS__", str(PHONECAM_SLOW_FPS)).replace(
     "__PHONECAM_LOW_FPS__", str(PHONECAM_AUTO_LOW_FPS)).replace(
     "__PHONECAM_INTERVAL_MS__", str(int(round(1000.0 / PHONECAM_FPS)))
@@ -6190,6 +6283,8 @@ class PhoneCamHub:
     def __init__(self, new_cam_q, pair_q):
         self._new_cam_q = new_cam_q
         self._pair_q = pair_q
+        self.screen_q = deque()         # iPhones que quieren compartir su pantalla (ver /cam/screen)
+        self.cert_fp = ""               # huella (sha256) del certificado: la app solo se fía de ese
         self._lk = threading.Lock()
         self._cond = threading.Condition(self._lk)    # avisa de cada fotograma (ver wait_frame)
         self._sessions = {}             # sid -> {"name", "jpeg", "ts", "gen", "announced"}
@@ -6257,6 +6352,13 @@ class PhoneCamHub:
         if self.active:
             return self.port, self.token
         cert, key = _phonecam_ensure_cert()
+        try:
+            with open(cert, encoding="ascii", errors="replace") as f:
+                pem = f.read().split("-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----\n"
+            self.cert_fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(
+                pem[pem.index("-----BEGIN"):])).hexdigest()
+        except Exception as e:
+            log.warning("huella del certificado: %r", e)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.load_cert_chain(cert, key)
         self.token = secrets.token_urlsafe(16)
@@ -6318,6 +6420,19 @@ class PhoneCamHub:
             self._sessions[sid] = {"name": nm, "jpeg": None, "ts": 0.0, "gen": 0, "announced": False,
                                    "st": _PhoneStats(), "ip": ip}
         return sid
+
+    def screen_session(self, sid, name, ip):
+        """(pack 69) Una conexión nueva para la app que comparte la pantalla de ese móvil; la que se
+        le hubiera dado antes y no llegó a usar, fuera."""
+        with self._lk:
+            old = self._sessions.get(sid, {}).get("screen_sid")
+            if old in self._sessions and not self._sessions[old]["announced"]:
+                del self._sessions[old]
+        new = self.new_session(name, ip=ip)
+        with self._lk:
+            if sid in self._sessions:
+                self._sessions[sid]["screen_sid"] = new
+        return new
 
     def drop_waiting(self, ip):
         """Quita las sesiones de ese móvil (por su IP) que aún esperaban a que leyera el QR -- sin
@@ -6699,6 +6814,29 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
             url = "/cam?t={0}&sid={1}&dev={2}".format(hub.token, sid, dev)
             body = json.dumps({"ok": True, "url": url}).encode("utf-8")
             self._send(200, body, "application/json; charset=utf-8", cache=False)
+            return
+        if path == "/cam/screen":
+            # (pack 69) la página de un móvil quiere compartir también su pantalla (ver PHONE_APP_URL)
+            q = self._parse_qs(qs)
+            sid = q.get("sid", "")
+            if hub.latest(sid) is None:
+                self._send(404, b"", "text/plain")
+                return
+            name = "Pantalla de " + re.sub(r" #\d+$", "", hub.session_name(sid))
+            if q.get("kind") == "ios":
+                req = {"name": name, "ev": threading.Event(), "spec": None, "t": time.time(),
+                       "error": "cam-ui no contesta ahora mismo. Prueba otra vez."}
+                hub.screen_q.append(req)          # la emisión que espera la pone el hilo de Tk
+                req["ev"].wait(6.0)
+                out = {"ok": False, "error": req["error"]} if not req["spec"] else {
+                    "ok": True, "url": listen_push_url(req["spec"], self.connection.getsockname()[0])}
+            else:
+                out = {"ok": True, "sid": hub.screen_session(sid, name, self.client_address[0]),
+                       "fp": hub.cert_fp}
+            log.info("móvil %s: pide compartir su pantalla (%s): %s", self.client_address[0],
+                     q.get("kind"), out.get("error") or out.get("url") or "con la app")
+            self._send(200, json.dumps(out).encode("utf-8"), "application/json; charset=utf-8",
+                       cache=False)
             return
         if path.startswith("/cam/audio/"):
             # el sonido del micro de ese móvil (pack 61): PCM de 16 bits, mono
@@ -13063,7 +13201,8 @@ class CamApp:
         else:
             txt = ("En el móvil o la tableta, lee este código con la cámara (o escribe una de las "
                    "direcciones en su navegador) y sigue los pasos: aparece solo en el mosaico, "
-                   "con su sonido en su propia pista.")
+                   "con su sonido en su propia pista. En esa misma página puede compartir su cámara "
+                   "o su pantalla.")
         ttk.Label(frm, text=txt, wraplength=420, justify="left").pack(anchor="w")
         if urls and not pc:
             photo = self._phonecam_qr_photo(urls[0])
@@ -17205,6 +17344,48 @@ class CamApp:
         self.phonecam_on = False
         self._phonecam_enable()
 
+    def _phone_screen_listen(self, req):
+        """(pack 69) La pantalla de un iPhone/iPad: deja esperando su emisión (Larix Screencaster) y le
+        da la dirección a la página del móvil. Si ya la tenía, la misma: Larix la recuerda."""
+        try:
+            lab = next((l for l, d in self.net_cams.items() if d.get("name") == req["name"] and
+                        _is_listen_spec(d.get("spec"))), None)
+            if lab is None or not self.cams[lab].use:
+                if self.recording or self.busy or self.editing:
+                    req["error"] = ("cam-ui está grabando u ocupado: prueba otra vez cuando termine.")
+                    return
+            if lab is None:
+                used = {urllib.parse.urlsplit(d["spec"]).port or RTMP_LISTEN_PORT
+                        for d in self.net_cams.values() if _is_listen_spec(d.get("spec"))}
+                port = RTMP_LISTEN_PORT
+                while port in used:
+                    port += 1
+                lab = base = "📡 " + req["name"]
+                n = 2
+                while lab in self.vdev or lab in self.net_cams:
+                    lab = "{0} #{1}".format(base, n)
+                    n += 1
+                cam = {"name": req["name"], "alt": None, "label": lab, "net": True,
+                       "spec": "rtmp://0.0.0.0:{0}/live/pantalla".format(port)}
+                self.net_cams[lab] = cam
+                self.vdevs.append(cam)
+                self.vdev[lab] = cam
+                self.cams.setdefault(lab, CamState(lab, self._cam_mem.get(lab), self._cb))
+            if not self.cams[lab].use or lab not in self.order:
+                self.cams[lab].use = True
+                if lab not in self.order:
+                    self.order.append(lab)
+                self.sel = lab
+                self._fill_tree()
+                self._bind_detail()
+                self._redraw_map()
+                self._update_info()
+                self._on_change()
+            req["spec"] = self.net_cams[lab]["spec"]
+            self._set_status("Esperando la «{0}» (Larix Screencaster).".format(req["name"]))
+        finally:
+            req["ev"].set()
+
     def _phonecam_auto_add(self, name, url):
         """Un móvil mandó su primer fotograma de verdad (ver PhoneCamHub.feed): se añade solo
         al mosaico, como cualquier otra cámara de red (mismo camino que «Añadir cámara de
@@ -18103,10 +18284,21 @@ class CamApp:
         try:
             if self._tray_q:
                 self._tray_drain()
-            while self._phonecam_q:
+            for _i in range(len(self._phonecam_q)):
                 name, url = self._phonecam_q.popleft()
+                if self.busy and not self.recording:
+                    # (pack 69) un momento ocupado (arrancando otra cámara): en la próxima vuelta.
+                    # Antes, ese móvil se quedaba sin añadir hasta que recargara su página
+                    self._phonecam_q.append((name, url))
+                    continue
                 self._phonecam_auto_add(name, url)
             self._sync_tick()
+            for _i in range(len(self.phonecam.screen_q)):
+                req = self.phonecam.screen_q.popleft()
+                if self.busy and not self.recording and time.time() - req["t"] < 5.0:
+                    self.phonecam.screen_q.append(req)
+                else:
+                    self._phone_screen_listen(req)
             while self._phonecam_pair_q:
                 self._phonecam_show_pair_qr(self._phonecam_pair_q.popleft())
             while self._phonecam_remote_q:

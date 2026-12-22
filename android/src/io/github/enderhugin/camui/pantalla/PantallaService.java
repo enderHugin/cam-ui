@@ -1,0 +1,280 @@
+// PantallaService.java
+package io.github.enderhugin.camui.pantalla;
+
+import android.Manifest;
+import android.annotation.TargetApi;
+import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioPlaybackCaptureConfiguration;
+import android.media.AudioRecord;
+import android.media.Image;
+import android.media.ImageReader;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.WindowManager;
+import java.io.ByteArrayOutputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/** Copia la pantalla (y el sonido de las apps, en Android 10 o más nuevo) y la manda a cam-ui. */
+public class PantallaService extends Service {
+    static volatile boolean activo = false;
+    static volatile String estado = "", aviso = "";
+
+    private static final String T = "camui-pantalla", CANAL = "compartir";
+    private static final int FPS = 20, A_LA_VEZ = 3, HZ = 48000;
+    private static final int[] LADOS = { 1920, 1600, 1280, 960, 640 };
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private MediaProjection proyeccion;
+    private VirtualDisplay vd;
+    private ImageReader lector;
+    private HandlerThread hilo;
+    private Handler bucle;
+    private ExecutorService envios;
+    private Envio envio;
+    private int ancho, alto, nivel = 1;
+    private boolean auto = true;
+    // lo que sigue, solo desde «bucle» (salvo lo atómico o volatile)
+    private byte[] ultimo;
+    private long seq, tUltimo, tNivel;
+    private final AtomicInteger enviando = new AtomicInteger(), buenos = new AtomicInteger(), malos = new AtomicInteger();
+    private volatile long tBueno;
+    private volatile int msEnvio;
+    private volatile boolean sonando;
+
+    @Override public IBinder onBind(Intent i) { return null; }
+
+    @Override public int onStartCommand(Intent i, int flags, int id) {
+        if (i == null || "parar".equals(i.getAction())) { parar(""); return START_NOT_STICKY; }
+        enPrimerPlano();
+        soltar(); // (si ya se estaba compartiendo: se empieza de nuevo con el enlace nuevo)
+        try {
+            Uri u = i.getData();
+            envio = new Envio(u.getQueryParameter("b"), u.getQueryParameter("s"), u.getQueryParameter("f"));
+            String q = u.getQueryParameter("q");
+            auto = true;
+            nivel = 1;
+            for (int k = 0; k < LADOS.length; k++) if (String.valueOf(LADOS[k]).equals(q)) { nivel = k; auto = false; }
+            Intent d = i.getParcelableExtra("datos");
+            proyeccion = ((MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE))
+                .getMediaProjection(i.getIntExtra("res", Activity.RESULT_CANCELED), d);
+            empezar();
+        } catch (Exception e) {
+            Log.w(T, "no se pudo empezar", e);
+            parar("No se pudo compartir la pantalla: " + e.getMessage());
+        }
+        return START_NOT_STICKY;
+    }
+
+    private void enPrimerPlano() {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(new NotificationChannel(CANAL, "Compartiendo la pantalla", NotificationManager.IMPORTANCE_LOW));
+            b = new Notification.Builder(this, CANAL);
+        } else b = new Notification.Builder(this);
+        PendingIntent abrir = PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent parar = PendingIntent.getService(this, 1, new Intent(this, PantallaService.class).setAction("parar"), PendingIntent.FLAG_IMMUTABLE);
+        Notification n = b.setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("Compartiendo la pantalla con cam-ui")
+            .setContentIntent(abrir).setOngoing(true)
+            .addAction(new Notification.Action.Builder(null, "Detener", parar).build()).build();
+        if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        else startForeground(1, n);
+    }
+
+    private void empezar() {
+        final MediaProjection esta = proyeccion;
+        proyeccion.registerCallback(new MediaProjection.Callback() {
+            @Override public void onStop() { if (proyeccion == esta) parar("Se ha dejado de compartir."); }
+            @Override public void onCapturedContentResize(int w, int h) { if (proyeccion == esta && w > 0 && h > 0) { real = new Point(w, h); ajustar(); } }
+        }, ui);
+        activo = true;
+        estado = "Conectando…";
+        aviso = "";
+        tBueno = tNivel = SystemClock.elapsedRealtime();
+        // los números siguen subiendo aunque se pare y se vuelva a empezar con el mismo enlace (si no,
+        // cam-ui tomaría los fotogramas nuevos por atrasados)
+        seq = System.currentTimeMillis() / 20;
+        tUltimo = 0;
+        malos.set(0); buenos.set(0); enviando.set(0);
+        envios = Executors.newFixedThreadPool(A_LA_VEZ);
+        hilo = new HandlerThread("pantalla");
+        hilo.start();
+        bucle = new Handler(hilo.getLooper());
+        real = null;
+        ajustar();
+        final Envio e = envio;
+        envios.execute(() -> {
+            try { if (!e.esLocal()) ui.post(() -> parar("Ese enlace no es de un cam-ui de tu red.")); else bucle.post(vuelta); }
+            catch (Exception x) { ui.post(() -> parar("No se encuentra el PC de cam-ui. ¿Está el móvil en la misma wifi?")); }
+        });
+        if (Build.VERSION.SDK_INT >= 29 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
+            sonido(esta, e);
+    }
+
+    private Point real; // tamaño de lo que se comparte, si es una sola app (Android 14); null: la pantalla
+
+    /** Tamaño de lo que se manda: el de la pantalla (girada o no), reducido al nivel de calidad. */
+    @SuppressWarnings("deprecation")
+    private synchronized void ajustar() {
+        if (proyeccion == null) return;
+        Point p = real;
+        if (p == null) {
+            p = new Point();
+            ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealSize(p);
+        }
+        float k = Math.min(1f, LADOS[nivel] / (float) Math.max(p.x, p.y));
+        int w = Math.max(2, Math.round(p.x * k / 2) * 2), h = Math.max(2, Math.round(p.y * k / 2) * 2);
+        if (vd != null && w == ancho && h == alto) return;
+        ancho = w; alto = h;
+        ImageReader viejo = lector;
+        lector = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3);
+        int dpi = getResources().getDisplayMetrics().densityDpi;
+        if (vd == null) vd = proyeccion.createVirtualDisplay("cam-ui", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, lector.getSurface(), null, null);
+        else { vd.resize(w, h, dpi); vd.setSurface(lector.getSurface()); }
+        if (viejo != null) viejo.close();
+    }
+
+    @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); if (activo) ajustar(); }
+
+    private final Runnable vuelta = new Runnable() {
+        public void run() {
+            long t = SystemClock.elapsedRealtime();
+            try { copiar(t); } catch (Exception e) { Log.w(T, "fotograma", e); }
+            if (activo && bucle != null) bucle.postDelayed(this, Math.max(1, 1000 / FPS - (SystemClock.elapsedRealtime() - t)));
+        }
+    };
+
+    private void copiar(long t) {
+        if (t - tBueno > 60000) { ui.post(() -> parar("Se perdió la conexión con cam-ui.")); return; }
+        if (enviando.get() >= A_LA_VEZ) return;
+        byte[] jpg = null;
+        long enc = 0;
+        int w = 0, h = 0;
+        synchronized (this) {
+            Image im = lector == null ? null : lector.acquireLatestImage();
+            if (im != null) {
+                w = im.getWidth(); h = im.getHeight();
+                Image.Plane pl = im.getPlanes()[0];
+                int fila = pl.getRowStride() / pl.getPixelStride();
+                Bitmap b = Bitmap.createBitmap(fila, h, Bitmap.Config.ARGB_8888);
+                b.copyPixelsFromBuffer(pl.getBuffer());
+                im.close();
+                if (fila != w) { Bitmap c = Bitmap.createBitmap(b, 0, 0, w, h); b.recycle(); b = c; }
+                ByteArrayOutputStream o = new ByteArrayOutputStream(200000);
+                b.compress(Bitmap.CompressFormat.JPEG, 80, o);
+                b.recycle();
+                jpg = ultimo = o.toByteArray();
+                enc = SystemClock.elapsedRealtime() - t;
+            }
+        }
+        // pantalla quieta: Android no da fotogramas nuevos; se repite el último cada segundo
+        if (jpg == null) { if (ultimo == null || t - tUltimo < 1000) return; jpg = ultimo; }
+        tUltimo = t;
+        final byte[] d = jpg;
+        final long n = ++seq;
+        final String st = "enc=" + enc + ";post=" + msEnvio + ";w=" + w + ";h=" + h + ";n=" + A_LA_VEZ + ";scr=1;app=1";
+        final Envio e = envio;
+        enviando.incrementAndGet();
+        envios.execute(() -> {
+            long t1 = SystemClock.elapsedRealtime();
+            try {
+                int c = e.fotograma(d, n, st);
+                if (c == 200) {
+                    tBueno = SystemClock.elapsedRealtime();
+                    msEnvio = (int) (0.8 * msEnvio + 0.2 * (tBueno - t1));
+                    buenos.incrementAndGet(); malos.set(0);
+                    estado = sonando ? "✅ Llega la imagen y el sonido." : "✅ Llega la imagen (sin sonido).";
+                } else if (c == 404 && malos.incrementAndGet() > 5) ui.post(() -> parar("cam-ui ha cerrado esta conexión. Vuelve a tocar «Compartir la pantalla» en su página."));
+            } catch (Exception x) { estado = "⚠️ Sin conexión con cam-ui ahora mismo…"; Log.i(T, "envio: " + x); }
+            finally { enviando.decrementAndGet(); }
+        });
+        // la wifi no da para más (cada envío tarda demasiado para llegar a unos 10 fps): un escalón menos
+        if (auto && nivel < LADOS.length - 1 && t - tNivel > 4000 && msEnvio > A_LA_VEZ * 100) { nivel++; tNivel = t; msEnvio = 0; ajustar(); }
+    }
+
+    @TargetApi(29)
+    private void sonido(final MediaProjection p, final Envio e) {
+        final AudioRecord r;
+        try {
+            r = new AudioRecord.Builder()
+                .setAudioPlaybackCaptureConfig(new AudioPlaybackCaptureConfiguration.Builder(p)
+                    .addMatchingUsage(AudioAttributes.USAGE_MEDIA).addMatchingUsage(AudioAttributes.USAGE_GAME)
+                    .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN).build())
+                .setAudioFormat(new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(HZ)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build())
+                .setBufferSizeInBytes(HZ * 2).build();
+            r.startRecording();
+        } catch (Exception x) { Log.w(T, "sonido", x); return; }
+        final ExecutorService uno = Executors.newSingleThreadExecutor();
+        final AtomicInteger cola = new AtomicInteger();
+        new Thread(() -> {
+            long n = System.currentTimeMillis() * (HZ / 1000);
+            while (activo && proyeccion == p) {
+                byte[] b = new byte[HZ * 2 * 15 / 100];
+                int g = 0;
+                while (g < b.length && activo) { int k = r.read(b, g, b.length - g); if (k <= 0) break; g += k; }
+                if (g < b.length) break;
+                final long primera = n;
+                n += b.length / 2;
+                if (cola.get() > 12) continue; // cam-ui no contesta: se pierde (las muestras van numeradas)
+                cola.incrementAndGet();
+                uno.execute(() -> {
+                    try { sonando = e.sonido(b, HZ, primera) == 200; } catch (Exception x) { Log.i(T, "sonido: " + x); }
+                    finally { cola.decrementAndGet(); }
+                });
+            }
+            sonando = false;
+            try { r.stop(); } catch (Exception x) { }
+            r.release();
+            uno.shutdownNow();
+        }, "sonido").start();
+    }
+
+    private synchronized void soltar() {
+        activo = false;
+        MediaProjection p = proyeccion;
+        proyeccion = null;
+        if (hilo != null) { hilo.quit(); hilo = null; }
+        if (envios != null) { envios.shutdownNow(); envios = null; }
+        if (vd != null) { vd.release(); vd = null; }
+        if (lector != null) { lector.close(); lector = null; }
+        if (p != null) p.stop();
+        ultimo = null;
+    }
+
+    private void parar(String por) {
+        soltar();
+        aviso = por;
+        stopForeground(true);
+        stopSelf();
+    }
+
+    @Override public void onDestroy() { soltar(); super.onDestroy(); }
+}
