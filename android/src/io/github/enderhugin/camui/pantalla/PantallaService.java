@@ -157,7 +157,14 @@ public class PantallaService extends Service {
         lector = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3);
         int dpi = getResources().getDisplayMetrics().densityDpi;
         if (vd == null) vd = proyeccion.createVirtualDisplay("cam-ui", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, lector.getSurface(), null, null);
-        else { vd.resize(w, h, dpi); vd.setSurface(lector.getSurface()); }
+        else {
+            // primero se suelta la superficie vieja, y la nueva se da un momento después: con todo a la vez,
+            // Android 14 colocaba la imagen con las medidas de antes de girar (pequeña, en una esquina)
+            vd.setSurface(null);
+            vd.resize(w, h, dpi);
+            final ImageReader nuevo = lector;
+            ui.postDelayed(() -> { synchronized (this) { if (vd != null && lector == nuevo) vd.setSurface(nuevo.getSurface()); } }, 150);
+        }
         if (viejo != null) viejo.close();
     }
 

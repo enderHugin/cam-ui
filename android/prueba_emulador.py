@@ -6,7 +6,7 @@ un emulador o un móvil conectado por adb:   python3 android/prueba_emulador.py 
 1) se instala y se abre con el enlace de la página; se aceptan los permisos y «compartir»;
 2) llega la pantalla (la que se ve: se compara con una captura de adb), con su forma, y sonido;
 3) con la app tapada por otra (Ajustes), sigue llegando, y es lo que hay ahora en la pantalla;
-4) al girar el móvil, la imagen que llega también gira;
+4) al girar el móvil (varias veces), la imagen que llega también gira;
 5) «parar» deja de compartir."""
 import io
 import os
@@ -126,13 +126,16 @@ try:
 
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
     adb("shell", "settings", "put", "system", "user_rotation", "1")
-    assert until(lambda: frame().width > frame().height, 20), frame().size
-    time.sleep(3)
-    a, b = shot("4_adb"), frame()
-    b.save(os.path.join(OUT, "4_llega.png"))
-    assert abs(a.width / a.height - b.width / b.height) < 0.02 and like(a, b) < 15, (a.size, b.size, like(a, b))
-    print("4) girado: llega girada ({0}x{1}) OK".format(b.width, b.height))
-    adb("shell", "settings", "put", "system", "user_rotation", "0")
+    for k in range(6):                           # girar, volver, girar...
+        rot = (k + 1) % 2
+        adb("shell", "settings", "put", "system", "user_rotation", str(rot))
+        assert until(lambda: (frame().width > frame().height) == bool(rot), 20), (k, frame().size)
+        time.sleep(3)
+        a, b = shot("4_adb"), frame()
+        b.save(os.path.join(OUT, "4_llega.png"))
+        assert abs(a.width / a.height - b.width / b.height) < 0.02 and like(a, b) < 15, \
+            (k, a.size, b.size, like(a, b))
+    print("4) girado y vuelto a girar, 6 veces: llega como se ve OK")
 
     adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
     assert tap("Detener"), "sin botón Detener"
