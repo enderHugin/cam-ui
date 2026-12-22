@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
 import android.os.Build;
@@ -77,7 +78,10 @@ public class MainActivity extends Activity {
 
     private void pedirPantalla() {
         MediaProjectionManager m = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-        startActivityForResult(m.createScreenCaptureIntent(), PANTALLA);
+        // Android 14 o más nuevo propondría compartir una sola app: aquí, la pantalla entera
+        startActivityForResult(Build.VERSION.SDK_INT >= 34
+            ? m.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+            : m.createScreenCaptureIntent(), PANTALLA);
     }
 
     @Override protected void onActivityResult(int r, int res, Intent d) {
@@ -97,14 +101,16 @@ public class MainActivity extends Activity {
     private final Runnable mirar = new Runnable() {
         public void run() {
             String n = enlace == null ? null : enlace.getQueryParameter("n");
-            texto.setText(PantallaService.activo
+            String t = (PantallaService.activo
                 ? "Compartiendo la pantalla con " + (n == null ? "cam-ui" : n) + ".\n\n" + PantallaService.estado
                     + "\n\nYa puedes ir a la app que quieras enseñar."
                 : (PantallaService.aviso.isEmpty() ? "" : PantallaService.aviso + "\n\n")
                     + (enlace != null ? "" : "Para compartir la pantalla de este móvil, abre en el navegador la página de cam-ui "
                         + "(la del código QR) y toca «Compartir la pantalla»."));
-            if (nueva()) texto.append("\n\nHay una versión nueva de esta app: descárgala en la página de cam-ui.");
-            boton.setText(PantallaService.activo ? "Detener" : "Compartir la pantalla");
+            if (nueva()) t += "\n\nHay una versión nueva de esta app: descárgala en la página de cam-ui.";
+            if (!t.contentEquals(texto.getText())) texto.setText(t);
+            String b = PantallaService.activo ? "Detener" : "Compartir la pantalla";
+            if (!b.contentEquals(boton.getText())) boton.setText(b);
             boton.setVisibility(PantallaService.activo || enlace != null ? 0 : 8);
             h.postDelayed(this, 500);
         }
