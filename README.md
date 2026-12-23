@@ -132,6 +132,10 @@ cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para 
     ScreenStream (gratis, código abierto): en modo MJPEG basta añadir como cámara de red la
     dirección que enseña (`http://IP:8080`; cam-ui encuentra la imagen sola), o en modo RTSP
     `rtsp://IP:8554/screen`, también con su sonido.
+  - **iPhone/iPad, si cam-ui está en Linux** (pack 70): «Duplicar pantalla» (AirPlay), sin instalar nada
+    en él. «Cámaras → Añadir → Pantalla de un iPhone/iPad («Duplicar pantalla»)» instala UxPlay
+    (GPL, programa aparte, de Debian/Ubuntu) y lo enciende. Puertos, si hay cortafuegos: 35000-35002
+    (TCP y UDP) y 5353 (UDP). Sin contraseña: mientras está encendido, cualquiera de la wifi puede enviar.
   - **iPhone/iPad**: con la app Larix Screencaster (gratis; el plan gratuito corta a los 5
     minutos): el mismo botón de la página del móvil deja cam-ui esperando y da la dirección lista
     para copiar (pack 69). A mano, también con OBS: en «Añadir cámara de red», «📡 Recibir una emisión» prepara la dirección que

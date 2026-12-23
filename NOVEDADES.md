@@ -1,5 +1,14 @@
 # Novedades de cam-ui
 
+## pack 70 — 2026.12.23
+- **«Duplicar pantalla» del iPhone y el iPad, en Linux.** Sin instalar nada en el iPhone: Centro de
+  control → Duplicar pantalla → «cam-ui (nombre del PC)», y aparece sola en el mosaico, con el sonido
+  de lo que reproduzca, en su propia pista. Si se corta y vuelve, sigue en su casilla, también
+  mientras se graba. Se enciende en «Cámaras → Añadir → Pantalla de un iPhone/iPad («Duplicar
+  pantalla»)»; la primera vez instala UxPlay (libre, de Debian), que pide tu contraseña. También
+  desde la página del móvil, con «Compartir la pantalla de este móvil». Mientras está encendido,
+  cualquiera de tu wifi puede enviar su pantalla. En Windows sigue siendo con Larix.
+
 ## pack 69 — 2026.12.22
 - **La pantalla del móvil, desde la misma página que su cámara.** Al entrar con el móvil (el QR de
   siempre) hay un botón nuevo, «Compartir la pantalla de este móvil». Los navegadores de los móviles no

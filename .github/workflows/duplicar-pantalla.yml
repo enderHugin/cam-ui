@@ -1,0 +1,38 @@
+# duplicar-pantalla.yml
+# «Duplicar pantalla» del iPhone en Debian 12 y 13 de verdad (con su propio UxPlay): se instala con el mismo
+# script que usa cam-ui y se prueba con un iPhone de mentira (tests/_iphone_falso.py). No publica nada.
+name: Duplicar pantalla (Debian)
+on:
+  push:
+    paths: ["camui.py", "tests/ui_linux_airplay.py", "tests/_iphone_falso.py", ".github/workflows/duplicar-pantalla.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  debian:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["12", "13"]
+    container: debian:${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lo que necesita cam-ui
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3-tk python3-numpy python3-pil python3-pil.imagetk \
+            python3-cryptography python3-qrcode ffmpeg xvfb dbus avahi-utils fonts-dejavu-core > /dev/null
+      - name: Instalar UxPlay como lo hace cam-ui
+        run: |
+          python3 -c "import camui; print(camui.airplay_script())" > /tmp/s.sh
+          sh /tmp/s.sh /tmp/st | tail -3
+          test "$(cat /tmp/st.rc)" = 0
+          dpkg -s uxplay | grep Version
+      - name: Probar
+        run: |
+          mkdir -p /run/dbus && dbus-daemon --system --fork
+          avahi-daemon -D || avahi-daemon -D --no-rlimits
+          sleep 2
+          timeout 600 xvfb-run -a python3 tests/ui_linux_airplay.py

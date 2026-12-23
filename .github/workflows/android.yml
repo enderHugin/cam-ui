@@ -1,6 +1,6 @@
 # android.yml
 # La app de Android que comparte la pantalla del móvil con cam-ui: se construye y se prueba en emuladores
-# de verdad (Android 9, sin sonido de apps; 12; 14 y 15, con sus permisos nuevos). No publica nada.
+# de verdad (Android 9, sin sonido de apps; 12; 14 y 15, con sus permisos nuevos). En main, además, firma y publica las versiones nuevas (android/firmar.sh).
 name: App de Android
 on:
   push:
@@ -40,3 +40,31 @@ jobs:
         with:
           name: capturas-${{ matrix.api }}
           path: capturas
+
+  firmar:
+    # versión nueva de la app en main y probada: se firma y se publica sola (ver android/firmar.sh)
+    needs: emulador
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+      - id: firmar
+        env:
+          CLAVE_P12: ${{ secrets.ANDROID_CLAVE_P12 }}
+          CLAVE_PASS: ${{ secrets.ANDROID_CLAVE_PASS }}
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          bash android/firmar.sh
+      - if: steps.firmar.outputs.nueva == 'si'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f site/cam-ui-pantalla.apk
+          git commit -m "App de Android $(cut -d' ' -f1 android/VERSION), firmada"
+          git pull --rebase && git push
+          gh workflow run pages.yml --ref main

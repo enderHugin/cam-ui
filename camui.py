@@ -114,8 +114,8 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
-APP_VERSION = "2026.12.22"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 69                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_VERSION = "2026.12.23"            # ha de coincidir con el archivo VERSION del repositorio
+APP_PACK = 70                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -4881,6 +4881,16 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
     </div>
     <div id="mios" style="display:none">
       <b>La pantalla de este iPhone o iPad, en cam-ui</b>
+      <div id="mair" style="display:none">
+      <p>Sin instalar nada:</p>
+      <p>1. Abre el <b>Centro de control</b>: desliza hacia abajo desde la esquina de arriba a la
+      derecha (con bot&oacute;n de inicio, hacia arriba desde abajo).</p>
+      <p>2. Toca <b>Duplicar pantalla</b> (los dos rect&aacute;ngulos superpuestos).</p>
+      <p>3. Elige <b id="mairn"></b>. Aparece sola en el mosaico, con el sonido de lo que reproduzcas.</p>
+      <p>Para terminar: el mismo sitio, <b>Dejar de duplicar</b>.</p>
+      <button id="mlarix">No me sale: hacerlo con una app</button>
+      </div>
+      <div id="mlar">
       <p>Safari no puede copiar la pantalla. Se hace con la app <b>Larix Screencaster</b> (gratis; en el
       plan gratuito corta a los 5 minutos).</p>
       <p>1. <a href="https://apps.apple.com/app/id1477313005" target="_blank">Inst&aacute;lala</a>.</p>
@@ -4889,6 +4899,7 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
       <button id="mcopy">Copiar</button>
       <p>3. En Larix: ajustes &rsaquo; Connections &rsaquo; + , pega la direcci&oacute;n en URL y guarda.
       Vuelve y toca el bot&oacute;n de emitir. (Solo hace falta la primera vez.)</p>
+      </div>
     </div>
     <p id="merr" style="color:#ffd9dc"></p>
     <button id="mclose">Volver</button>
@@ -5340,16 +5351,24 @@ document.getElementById("stop").onclick = stopCapture;
 // cam-ui (Android), que recibe por el enlace una conexión propia, o con Larix (iPhone, iPad)
 if (isPhone) { document.getElementById("mscrwrap").style.display = "block"; }
 var mpanel = document.getElementById("mpanel"), merr = document.getElementById("merr");
-function phoneScreen() {
+function phoneScreen(larix) {
+  larix = larix === true;
   merr.textContent = "";
   document.getElementById(isAndroid ? "mandroid" : "mios").style.display = "block";
   mpanel.style.display = "block";
   document.getElementById("mgo").removeAttribute("href");
-  fetch("/cam/screen?sid=" + sid + "&kind=" + (isAndroid ? "android" : "ios"), {method: "POST"})
+  fetch("/cam/screen?sid=" + sid + "&kind=" + (isAndroid ? "android" : "ios") +
+        (larix ? "&larix=1" : ""), {method: "POST"})
     .then(function (r) { if (!r.ok) { throw new Error(r.status); } return r.json(); })
     .then(function (d) {
       if (!d.ok) { merr.textContent = d.error; return; }
-      if (!isAndroid) { document.getElementById("murl").value = d.url; return; }
+      if (!isAndroid) {
+        document.getElementById("mair").style.display = d.air ? "block" : "none";
+        document.getElementById("mlar").style.display = d.air ? "none" : "block";
+        if (d.air) { document.getElementById("mairn").textContent = d.air; }
+        document.getElementById("murl").value = d.url || "";
+        return;
+      }
       var q = "b=" + encodeURIComponent(location.origin) + "&s=" + d.sid + "&f=" + d.fp +
               "&n=" + encodeURIComponent(pcName) + "&q=" + quality + "&v=__PHONE_APP_VERSION__";
       // si la app no está, el navegador vuelve a esta misma página con «#falta»
@@ -5360,6 +5379,7 @@ function phoneScreen() {
     .catch(function () { merr.textContent = "Sin conexión con cam-ui. Recarga la página y prueba otra vez."; });
 }
 Array.prototype.forEach.call(document.querySelectorAll("button.mscreen"), function (b) { b.onclick = phoneScreen; });
+document.getElementById("mlarix").onclick = function () { phoneScreen(true); };
 document.getElementById("mclose").onclick = function () { mpanel.style.display = "none"; };
 document.getElementById("mgo").onclick = function () { if (stream) { stopCapture(); } };
 document.getElementById("mcopy").onclick = function () {
@@ -6617,6 +6637,257 @@ class PhoneCamHub:
                 del self._sessions[sid]
 
 
+# (pack 70) «Duplicar pantalla» del iPhone/iPad (AirPlay), en Linux: el que se hace pasar por un Apple TV es
+# UxPlay (libre, GPL, en Debian y Ubuntu), un programa aparte que cam-ui arranca y para. UxPlay descifra lo
+# que manda el iPhone y, en vez de abrir su ventana, lo entrega aquí por 127.0.0.1: la imagen en JPEG y el
+# sonido en PCM. Desde ahí es un móvil más (PhoneCamHub).
+AIRPLAY_PORT = 35000                    # y los dos siguientes, TCP y UDP (fijos, por si hay cortafuegos)
+AIRPLAY_RATE = 48000
+AIRPLAY_REPEAT = 1.0                    # (s) el iPhone solo manda cuando algo cambia: se repite la última
+AIRPLAY_PKGS = ("uxplay avahi-daemon gstreamer1.0-plugins-base gstreamer1.0-plugins-good "
+                "gstreamer1.0-plugins-bad gstreamer1.0-libav")
+
+
+def airplay_script():
+    """Instalar UxPlay (como administrador). Escribe su salida en $1.log y el resultado en $1.rc."""
+    return """#!/bin/sh
+# duplicar-pantalla.sh (cam-ui): UxPlay, para recibir «Duplicar pantalla» de un iPhone o iPad
+PATH=$PATH:/usr/sbin:/usr/bin:/sbin:/bin
+ST="$1"
+paso() {{
+  apt-get update -qq || true
+  DEBIAN_FRONTEND=noninteractive apt-get install -y {pkgs} || return 1
+  systemctl enable --now avahi-daemon 2>/dev/null || true
+}}
+{{ paso; echo $? > "$ST.rc"; }} 2>&1 | tee "$ST.log"
+""".format(pkgs=AIRPLAY_PKGS)
+
+
+def airplay_available():
+    return DEV_OS == "linux" and bool(shutil.which("uxplay"))
+
+
+def _ufw_on():
+    try:
+        with open("/etc/ufw/ufw.conf", encoding="utf-8", errors="replace") as f:
+            return bool(re.search(r"^ENABLED=yes", f.read(), re.M | re.I))
+    except OSError:
+        return False
+
+
+class AirPlayReceiver:
+    """UxPlay en marcha y lo que entrega, metido en PhoneCamHub como «Pantalla de <iPhone>».
+
+    in_use(sid): ¿sigue esa sesión en el mosaico? Entonces, si el iPhone vuelve, sigue en la misma:
+    así su casilla revive sola, también mientras se graba."""
+
+    def __init__(self, hub, in_use=lambda sid: False):
+        self.hub = hub
+        self.in_use = in_use
+        self.on = False
+        self.error = ""                 # por qué no funciona (para enseñarlo)
+        self.name = "cam-ui ({0})".format((socket.gethostname() or "PC").split(".")[0][:30])
+        self.client = ""                # quién está duplicando (UxPlay 1.68 o más nuevo lo dice)
+        self.live = False
+        self._gen = 0
+        self._proc = None
+        self._lk = threading.Lock()
+        self._sids = {}                 # nombre -> última sesión
+        self._sid = None
+
+    def start(self):
+        with self._lk:
+            if self.on:
+                return
+            self.on, self.error = True, ""
+            self._gen += 1
+            gen = self._gen
+        threading.Thread(target=self._run, args=(gen,), daemon=True).start()
+
+    def stop(self):
+        with self._lk:
+            self.on = False
+            self._gen += 1
+            p, self._proc = self._proc, None
+        self.live, self._sid = False, None
+        if p is not None:
+            self._end(p)
+
+    @staticmethod
+    def _end(p):
+        try:
+            p.terminate()
+            p.wait(3)
+        except Exception:
+            try:
+                p.kill()
+                p.wait(3)
+            except Exception:
+                pass
+
+    def _listen(self, gen, serve):
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(8)
+        srv.settimeout(1.0)
+
+        def loop():
+            with srv:
+                while self._gen == gen:
+                    try:
+                        c, _a = srv.accept()
+                    except socket.timeout:
+                        continue
+                    except OSError:
+                        return
+                    threading.Thread(target=self._guard, args=(serve, c, gen), daemon=True).start()
+        threading.Thread(target=loop, daemon=True).start()
+        return srv.getsockname()[1]
+
+    @staticmethod
+    def _guard(serve, c, gen):
+        try:
+            with c:
+                serve(c, gen)
+        except Exception as e:
+            log.info("Duplicar pantalla: se cortó: %r", e)
+
+    def command(self, vport, aport, helptext=""):
+        cmd = ["uxplay", "-n", self.name, "-nh", "-p", str(AIRPLAY_PORT), "-avdec",
+               "-vs", "jpegenc quality=85 ! multipartmux boundary=camui ! "
+                      "tcpclientsink host=127.0.0.1 port={0}".format(vport),
+               "-as", "audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate={0},channels=1 ! "
+                      "tcpclientsink host=127.0.0.1 port={1}".format(AIRPLAY_RATE, aport)]
+        if "-vsync" in helptext:        # (1.64 o más nuevo) sin esperas: cam-ui pone cada cosa en su hora
+            cmd += ["-vsync", "no"]
+        return (["stdbuf", "-oL"] if shutil.which("stdbuf") else []) + cmd
+
+    def _run(self, gen):
+        import ctypes
+        try:
+            libc = ctypes.CDLL(None)
+            h = subprocess.run(["uxplay", "-h"], capture_output=True, timeout=20).stdout.decode("utf-8", "replace")
+            vport, aport = self._listen(gen, self._video), self._listen(gen, self._audio)
+        except Exception as e:
+            log.warning("Duplicar pantalla: %r", e)
+            self.error = "no se pudo arrancar UxPlay ({0})".format(e)
+            return
+        quick = 0
+        while self._gen == gen:
+            t0, last = time.time(), ""
+            try:
+                p = subprocess.Popen(self.command(vport, aport, h), stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     # si cam-ui se cierra de golpe, que no se quede suelto
+                                     # (PR_SET_PDEATHSIG, SIGTERM)
+                                     preexec_fn=lambda: libc.prctl(1, 15, 0, 0, 0))
+            except Exception as e:
+                self.error = "no se pudo arrancar UxPlay ({0})".format(e)
+                return
+            with self._lk:
+                stale = self._gen != gen
+                if not stale:
+                    self._proc = p
+            if stale:
+                self._end(p)
+                return
+            log.info("Duplicar pantalla: UxPlay en marcha como «%s»", self.name)
+            for raw in p.stdout:
+                line = raw.decode("utf-8", "replace").strip()
+                if not line:
+                    continue
+                last = line
+                m = re.match(r"connection request from (.+) \(([^()]*)\) with deviceID", line)
+                if m:
+                    self.client = m.group(1).strip()[:40]
+                    log.info("Duplicar pantalla: se conecta «%s» (%s)", self.client, m.group(2))
+                elif "No DNS-SD Server" in line:
+                    self.error = ("no se anuncia en la red: falta el servicio Avahi en marcha "
+                                  "(sudo systemctl enable --now avahi-daemon)")
+                elif "ERROR" in line or "rror" in line:
+                    log.info("UxPlay: %s", line[:300])
+                elif line.startswith("Initialized server"):
+                    self.error = ""
+            p.wait()
+            if self._gen != gen:
+                return
+            log.warning("Duplicar pantalla: UxPlay se cerró (%s): %s", p.returncode, last[:300])
+            quick = quick + 1 if time.time() - t0 < 10 else 0
+            if quick >= 5:
+                self.error = self.error or "UxPlay se cierra solo: " + last[:200]
+                return
+            time.sleep(min(10, 1 + quick * 2))
+
+    # ---- lo que entrega UxPlay
+    def _session(self):
+        name = "Pantalla de " + (self.client or "iPhone")
+        sid = self._sids.get(name)
+        if sid is None or self.hub.latest(sid) is None or not self.in_use(sid):
+            with self.hub._lk:                  # la de antes ya no la usa nadie: que no salga «… #2»
+                self.hub._sessions.pop(sid, None)
+            sid = self._sids[name] = self.hub.new_session(name, ip="airplay")
+        return sid
+
+    def _video(self, c, gen):
+        """JPEG con multipartmux: «--camui», cabeceras con Content-Length, línea en blanco, imagen."""
+        buf, sid, last, sent = b"", None, None, 0.0
+        c.settimeout(0.25)
+        try:
+            while self._gen == gen:
+                try:
+                    d = c.recv(262144)
+                    if not d:
+                        return
+                    buf += d
+                except socket.timeout:
+                    pass
+                fresh = None
+                while True:
+                    i = buf.find(b"\r\n\r\n")
+                    if i < 0:
+                        break
+                    m = re.search(rb"Content-Length: *(\d+)", buf[:i], re.I)
+                    n = int(m.group(1)) if m else 0
+                    if not m or n > PHONECAM_JPEG_MAX:
+                        raise ValueError("cabecera rara: {0!r}".format(buf[:80]))
+                    if len(buf) < i + 4 + n:
+                        break
+                    fresh, buf = buf[i + 4:i + 4 + n], buf[i + 4 + n:]
+                now = time.time()
+                if fresh is None and (last is None or now - sent < AIRPLAY_REPEAT):
+                    continue
+                last = fresh or last
+                if sid is None or not self.hub.feed(sid, last):
+                    sid = self._session()
+                    self.hub.feed(sid, last)
+                self._sid, self.live, sent = sid, True, now
+        finally:
+            if sid is not None and self._sid == sid:
+                self._sid, self.live = None, False
+                log.info("Duplicar pantalla: «%s» deja de mandar", self.hub.session_name(sid))
+
+    def _audio(self, c, gen):
+        c.settimeout(1.0)
+        rest, frame, last = b"", 0, None
+        while self._gen == gen:
+            try:
+                d = c.recv(7680)
+            except socket.timeout:
+                continue
+            if not d:
+                return
+            now = time.time()
+            d = rest + d
+            n = len(d) // 2
+            d, rest = d[:n * 2], d[n * 2:]
+            if last is not None and now - last > 1.0:      # no sonaba nada: la cuenta sigue al reloj
+                frame += max(0, int((now - last) * AIRPLAY_RATE) - n)
+            last = now
+            if n and self._sid is not None:
+                self.hub.feed_audio(self._sid, d, AIRPLAY_RATE, frame, now)
+            frame += n
+
+
 class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
     """Servidor HTTPS, en la wifi: sirve la página de captura (solo con el token correcto en
     «?t=»), la página de emparejamiento «/add» (sin token: por sí sola no añade nada, ver más
@@ -6825,16 +7096,19 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
             name = "Pantalla de " + re.sub(r" #\d+$", "", hub.session_name(sid))
             if q.get("kind") == "ios":
                 req = {"name": name, "ev": threading.Event(), "spec": None, "t": time.time(),
+                       "larix": q.get("larix") == "1", "air": "",
                        "error": "cam-ui no contesta ahora mismo. Prueba otra vez."}
                 hub.screen_q.append(req)          # la emisión que espera la pone el hilo de Tk
                 req["ev"].wait(6.0)
-                out = {"ok": False, "error": req["error"]} if not req["spec"] else {
+                out = {"ok": True, "air": req["air"]} if req["air"] else {
+                    "ok": False, "error": req["error"]} if not req["spec"] else {
                     "ok": True, "url": listen_push_url(req["spec"], self.connection.getsockname()[0])}
             else:
                 out = {"ok": True, "sid": hub.screen_session(sid, name, self.client_address[0]),
                        "fp": hub.cert_fp}
             log.info("móvil %s: pide compartir su pantalla (%s): %s", self.client_address[0],
-                     q.get("kind"), out.get("error") or out.get("url") or "con la app")
+                     q.get("kind"), out.get("error") or out.get("url") or (
+                         "Duplicar pantalla" if out.get("air") else "con la app"))
             self._send(200, json.dumps(out).encode("utf-8"), "application/json; charset=utf-8",
                        cache=False)
             return
@@ -11797,6 +12071,7 @@ class CamApp:
         self._phonecam_pair_q = deque()                      # QR de emparejamiento pendiente de mostrar
         self._phonecam_remote_q = deque()                    # aviso de «enciéndela sola» (otro hilo)
         self.phonecam = PhoneCamHub(self._phonecam_q, self._phonecam_pair_q)  # cámara del móvil
+        self.airplay = AirPlayReceiver(self.phonecam, self._airplay_in_use)   # «Duplicar pantalla» del iPhone
         self.awake = KeepAwake()      # que Windows no suspenda el PC mientras hay algo en marcha
         self.ipsrv.phonecam = self.phonecam    # para el botón «Añadir cámara del móvil» de /
         self.phonecam.viewer = self.ipsrv      # ... y, al revés, «Ver lo que sale del PC» en /cam
@@ -11859,6 +12134,9 @@ class CamApp:
         if self._ip_cfg.get("on"):
             self._ip_enable(quiet=True)
         self._phonecam_enable(quiet=True)   # siempre activa: sin coste real si no hay móvil conectado
+        ac = self._cfg.get("airplay")
+        if isinstance(ac, dict) and ac.get("on") and airplay_available():
+            self.airplay.start()
 
     # ------------------------------------------------------------ modos: normal / compacto / mini
     def _cur_geo(self):
@@ -13103,6 +13381,9 @@ class CamApp:
                         command=lambda: self._remote_add_dialog("pc"))
         add.add_command(label="Pantalla de un Android (app ScreenStream)…", state=st(free),
                         command=lambda: self._net_cam_dialog(preset="android"))
+        if DEV_OS == "linux":
+            add.add_command(label="Pantalla de un iPhone/iPad («Duplicar pantalla»)…",
+                            command=self._airplay_dialog)
         add.add_command(label="Pantalla de un iPhone/iPad u OBS (recibir una emisión)…",
                         state=st(free), command=lambda: self._net_cam_dialog(preset="push"))
         m.add_cascade(label="Añadir", menu=add, underline=0)
@@ -15818,6 +16099,7 @@ class CamApp:
                         "port": self._ip_port()}
         cfg["phonecam"] = {"port": self._phonecam_port(),   # siempre activa: no hace falta guardar "on"
                            "pass": self.v_phonecampass.get()}
+        cfg["airplay"] = {"on": bool(self.airplay.on)}
         # las cámaras de móvil se añaden solas cuando el móvil se conecta de verdad (su URL
         # depende de la sesión en marcha, no sobrevive a cerrar cam-ui) -- no se guardan, para
         # no dejar entradas "Sin señal" huérfanas la próxima vez que se abra el programa.
@@ -17344,10 +17626,155 @@ class CamApp:
         self.phonecam_on = False
         self._phonecam_enable()
 
+    # ---- «Duplicar pantalla» del iPhone (pack 70, Linux; ver AirPlayReceiver)
+    def _airplay_in_use(self, sid):
+        """(desde otro hilo) ¿Hay una casilla del mosaico con esa sesión?"""
+        return any(sid in (d.get("spec") or "") and lab in self.order
+                   for lab, d in list(self.net_cams.items()))
+
+    def _airplay_set(self, on):
+        if on == self.airplay.on and not self.airplay.error:
+            return
+        self.airplay.stop()
+        if on:
+            if not self.phonecam_on:
+                self._phonecam_enable(quiet=True)
+            self.airplay.start()
+        self.save_config()
+
+    def _airplay_dialog(self):
+        """Cámaras → Añadir → Pantalla de un iPhone: instala UxPlay si no está; si está, lo enciende y
+        explica qué tocar en el iPhone."""
+        old = getattr(self, "_air_dlg", None)
+        if old is not None:
+            try:
+                old.destroy()
+            except Exception:
+                pass
+        top = tk.Toplevel(self.root)
+        self._air_dlg = top
+        top.title("Pantalla de un iPhone o iPad")
+        top.configure(bg=BG)
+        top.transient(self.root)
+        top.resizable(False, False)
+        frm = ttk.Frame(top)
+        frm.pack(fill="both", expand=True, padx=16, pady=14)
+        body = ttk.Label(frm, text="", wraplength=440, justify="left")
+        body.pack(anchor="w")
+        prog = ttk.Label(frm, text="", style="Muted.TLabel", wraplength=440, justify="left")
+        prog.pack(anchor="w", pady=(8, 0))
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", pady=(12, 0))
+        ttk.Button(btns, text="Cerrar", command=top.destroy).pack(side="right")
+        act = ttk.Button(btns)
+        act.pack(side="left")
+        st = os.path.join(os.path.dirname(APP_FILE), "duplicar-pantalla")
+        info = dict(top=top, body=body, prog=prog, act=act, st=st, waiting=False)
+        self._air_dlg_info = info
+
+        def show():
+            if airplay_available():
+                self._airplay_set(True)
+                body.config(text=(
+                    "En el iPhone o iPad, en la misma wifi que este PC:\n\n"
+                    "1. Abre el Centro de control (desliza desde la esquina de arriba a la derecha).\n"
+                    "2. Toca «Duplicar pantalla».\n"
+                    "3. Elige «{0}».\n\n"
+                    "Aparece sola en el mosaico, con el sonido de lo que reproduzca. No hay que instalar "
+                    "nada en él. Mientras esto esté encendido, cualquiera de tu wifi puede enviar su "
+                    "pantalla; se queda encendido hasta que lo apagues aquí.").format(self.airplay.name))
+                act.config(text="Apagar", style="TButton", command=turn_off)
+                act.state(["!disabled"])
+                state()
+            else:
+                body.config(text=(
+                    "El iPhone puede enviar su pantalla con «Duplicar pantalla», como a un Apple TV, sin "
+                    "instalar nada en él. Para recibirla, este PC necesita UxPlay, un programa libre que "
+                    "está en Debian.\n\nSe instala una vez; pide tu contraseña."))
+                act.config(text="Instalar", style="Accent.TButton", command=install)
+
+        def turn_off():
+            self._airplay_set(False)
+            self._set_status("«Duplicar pantalla» del iPhone, apagado.")
+            top.destroy()
+
+        def state():
+            if not top.winfo_exists() or not self.airplay.on:
+                return
+            a = self.airplay
+            prog.config(text="No funciona: " + a.error if a.error else
+                        "✔ Llega la pantalla de «{0}».".format(a.client or "iPhone") if a.live else
+                        "Esperando al iPhone…" + (
+                            "\nTienes un cortafuegos (ufw): si no sale en el iPhone, permite {0}:{1} (tcp y "
+                            "udp) y 5353/udp.".format(AIRPLAY_PORT, AIRPLAY_PORT + 2) if _ufw_on() else ""))
+            top.after(700, state)
+
+        def failed(msg):
+            log.warning("instalar UxPlay: %s", msg[-400:])
+            info["waiting"] = False
+            prog.config(text="No se pudo: " + (msg.strip().splitlines() or ["?"])[-1][-300:])
+            act.state(["!disabled"])
+
+        def wait(n=0):
+            if not top.winfo_exists():
+                return
+            try:
+                with open(st + ".rc") as f:
+                    rc = f.read().strip()
+            except OSError:
+                rc = ""
+            if rc == "0" and airplay_available():
+                info["waiting"] = False
+                show()
+            elif rc:
+                try:
+                    with open(st + ".log", encoding="utf-8", errors="replace") as f:
+                        failed(f.read() or rc)
+                except OSError:
+                    failed("código " + rc)
+            elif n < 900:
+                top.after(1000, wait, n + 1)
+            else:
+                failed("no terminó")
+
+        def install():
+            try:
+                for ext in (".rc", ".log"):
+                    if os.path.exists(st + ext):
+                        os.remove(st + ext)
+                with open(st + ".sh", "w", encoding="utf-8") as f:
+                    f.write(airplay_script())
+            except OSError as e:
+                failed(str(e))
+                return
+            ok, how = start_root_script(st + ".sh", [st])
+            log.info("instalar UxPlay: %s %s", ok, how)
+            if not ok:
+                prog.config(text="No se pudo abrir la ventana de contraseña ({0}). En una terminal: "
+                                 "sudo sh {1} {2}".format(how, st + ".sh", st))
+                return
+            prog.config(text="Instalando… escribe tu contraseña en la ventana que se ha abierto.")
+            act.state(["disabled"])
+            info["waiting"] = True
+            top.after(1000, wait)
+        show()
+        top.bind("<Escape>", lambda e: top.destroy())
+        try:
+            _center_over(top, self.root)
+        except Exception:
+            pass
+
     def _phone_screen_listen(self, req):
         """(pack 69) La pantalla de un iPhone/iPad: deja esperando su emisión (Larix Screencaster) y le
-        da la dirección a la página del móvil. Si ya la tenía, la misma: Larix la recuerda."""
+        da la dirección a la página del móvil. Si ya la tenía, la misma: Larix la recuerda. (pack 70) En
+        Linux con UxPlay, mejor «Duplicar pantalla»: se enciende y la página dice cómo se llama."""
         try:
+            if airplay_available() and not req.get("larix"):
+                self._airplay_set(True)
+                req["air"] = self.airplay.name
+                self._set_status("Esperando «Duplicar pantalla» del iPhone, como «{0}».".format(
+                    self.airplay.name))
+                return
             lab = next((l for l, d in self.net_cams.items() if d.get("name") == req["name"] and
                         _is_listen_spec(d.get("spec"))), None)
             if lab is None or not self.cams[lab].use:
@@ -18552,6 +18979,10 @@ class CamApp:
                     for ch in self._chains.values():
                         ch.close()
                     self._chains.clear()
+            except Exception:
+                pass
+            try:
+                self.airplay.stop()
             except Exception:
                 pass
             try:
