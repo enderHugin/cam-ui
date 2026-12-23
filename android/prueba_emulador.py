@@ -160,7 +160,7 @@ try:
     for g, cuarto in (("9.81:0:0", Image.ROTATE_90), ("-9.81:0:0", Image.ROTATE_270), ("0:9.81:0", None)):
         adb("emu", "sensor", "set", "acceleration", g)
         assert until(lambda: (frame().width > frame().height) == (cuarto is not None), 20), (g, frame().size)
-        time.sleep(3)
+        time.sleep(4)
         a, b = shot("4b_adb"), frame()
         b.save(os.path.join(OUT, "4b_llega.png"))
         a = a.transpose(cuarto) if cuarto is not None else a

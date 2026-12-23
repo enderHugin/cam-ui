@@ -68,6 +68,8 @@ public class PantallaService extends Service {
     private volatile byte[] ultimo;
     private long seq, tUltimo, tNivel, tGiro;
     private volatile long tFallo;
+    private Bitmap cruda; // la última imagen, sin girar
+    private int crudaAncho, crudaCuartos;
     private int msHacer;
     private final AtomicInteger enviando = new AtomicInteger(), buenos = new AtomicInteger(), malos = new AtomicInteger();
     private volatile long tBueno;
@@ -186,6 +188,7 @@ public class PantallaService extends Service {
         int w = Math.max(2, Math.round(p.x * k / 2) * 2), h = Math.max(2, Math.round(p.y * k / 2) * 2);
         if (vd != null && w == ancho && h == alto) return;
         ancho = w; alto = h;
+        cruda = null;
         ultimo = null; // (la imagen de antes de girar ya no vale)
         ImageReader viejo = lector;
         lector = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3);
@@ -224,24 +227,29 @@ public class PantallaService extends Service {
         synchronized (this) {
             Image im = lector == null ? null : lector.acquireLatestImage();
             if (im != null) {
-                w = im.getWidth(); h = im.getHeight();
+                h = im.getHeight();
                 Image.Plane pl = im.getPlanes()[0];
-                int fila = pl.getRowStride() / pl.getPixelStride();
-                Bitmap b = Bitmap.createBitmap(fila, h, Bitmap.Config.ARGB_8888);
+                Bitmap b = Bitmap.createBitmap(pl.getRowStride() / pl.getPixelStride(), h, Bitmap.Config.ARGB_8888);
                 b.copyPixelsFromBuffer(pl.getBuffer());
+                crudaAncho = im.getWidth();
                 im.close();
-                int q = cuartos;
-                if (fila != w || q != 0) {
+                if (cruda != null) cruda.recycle();
+                cruda = b;
+            }
+            // (también si solo ha cambiado cómo se sujeta el móvil: con la pantalla quieta no hay imagen nueva)
+            int q = cuartos;
+            if (cruda != null && (im != null || q != crudaCuartos)) {
+                crudaCuartos = q;
+                Bitmap b = cruda;
+                if (b.getWidth() != crudaAncho || q != 0) {
                     Matrix m = new Matrix();
                     m.postRotate(-90 * q);
-                    Bitmap c = Bitmap.createBitmap(b, 0, 0, w, h, m, false);
-                    b.recycle();
-                    b = c;
-                    w = b.getWidth(); h = b.getHeight();
+                    b = Bitmap.createBitmap(cruda, 0, 0, crudaAncho, cruda.getHeight(), m, false);
                 }
+                w = b.getWidth(); h = b.getHeight();
                 ByteArrayOutputStream o = new ByteArrayOutputStream(200000);
                 b.compress(Bitmap.CompressFormat.JPEG, 80, o);
-                b.recycle();
+                if (b != cruda) b.recycle();
                 jpg = ultimo = o.toByteArray();
                 enc = SystemClock.elapsedRealtime() - t;
                 msHacer = (int) (0.8 * msHacer + 0.2 * enc);
@@ -264,7 +272,9 @@ public class PantallaService extends Service {
                     msEnvio = (int) (0.8 * msEnvio + 0.2 * (tBueno - t1));
                     buenos.incrementAndGet(); malos.set(0);
                     estado = sonando ? "✅ Llega la imagen y el sonido." : "✅ Llega la imagen (sin sonido).";
-                } else if (c == 404 && malos.incrementAndGet() > 5) ui.post(() -> parar("cam-ui ha cerrado esta conexión. Vuelve a tocar «Compartir la pantalla» en su página."));
+                } else if (c != 404) { tFallo = SystemClock.elapsedRealtime(); estado = "⚠️ cam-ui se está cerrando o abriendo…";
+                } else if (malos.incrementAndGet() <= 20) tFallo = SystemClock.elapsedRealtime(); // uno por segundo: puede estar volviendo a abrirse
+                else ui.post(() -> parar("cam-ui ha cerrado esta conexión. Vuelve a tocar «Compartir la pantalla» en su página."));
             } catch (Exception x) { tFallo = SystemClock.elapsedRealtime(); estado = "⚠️ Sin conexión con cam-ui ahora mismo…"; Log.i(T, "envio: " + x); }
             finally { enviando.decrementAndGet(); }
         });
@@ -325,6 +335,7 @@ public class PantallaService extends Service {
         if (vd != null) { vd.release(); vd = null; }
         if (lector != null) { lector.close(); lector = null; }
         if (p != null) p.stop();
+        cruda = null;
         ultimo = null;
     }
 

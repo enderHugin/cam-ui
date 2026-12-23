@@ -7261,6 +7261,10 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
             seq = int(self.headers.get("X-Camui-Seq") or 0)
         except ValueError:
             seq = 0
+        if not hub.active:                     # cerrándose: que vuelva a llamar (al que se abra)
+            self.close_connection = True
+            self._send(503, b"", "text/plain")
+            return
         ok = hub.feed(sid, data, self.headers.get("X-Camui-Stats") or "",
                       self.headers.get("User-Agent") or "", seq, ip=self.client_address[0],
                       screen={"1": True, "0": False}.get(self.headers.get("X-Camui-Screen")))
