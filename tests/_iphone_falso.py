@@ -23,6 +23,7 @@ KEYMSG, EKEY = bytes(_M), bytes((i * 5 + 1) & 255 for i in range(72))
 AESKEY = bytes.fromhex("5df7aa72b289c6ffb293b239a5bc2292")
 RAW = (serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 EPOCH = 2208988800
+T0 = time.time() - 1000.0
 
 
 def _sha(*a):
@@ -57,7 +58,7 @@ class IPhone:
         self.s = socket.create_connection((host, port), 5)
         self.s.settimeout(8)
         self.f = self.s.makefile("rb")
-        self.alive, self.t0 = True, time.time() - 1000.0     # su reloj: desde que se encendió
+        self.alive, self.t0 = True, T0         # su reloj: desde que se encendió
         self.tim = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.tim.bind(("0.0.0.0", 0))
         threading.Thread(target=self._clock, daemon=True).start()

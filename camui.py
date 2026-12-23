@@ -6689,6 +6689,7 @@ class AirPlayReceiver:
         self.name = "cam-ui ({0})".format((socket.gethostname() or "PC").split(".")[0][:30])
         self.client = ""                # quién está duplicando (UxPlay 1.68 o más nuevo lo dice)
         self.live = False
+        self.flaky = False              # un UxPlay (1.6x) que a veces pierde la primera imagen
         self._gen = 0
         self._proc = None
         self._lk = threading.Lock()
@@ -6755,9 +6756,9 @@ class AirPlayReceiver:
     def command(self, vport, aport, helptext=""):
         cmd = ["uxplay", "-n", self.name, "-nh", "-p", str(AIRPLAY_PORT), "-avdec",
                "-vs", "jpegenc quality=85 ! multipartmux boundary=camui ! "
-                      "tcpclientsink host=127.0.0.1 port={0}".format(vport),
+                      "tcpclientsink host=127.0.0.1 port={0} async=false".format(vport),
                "-as", "audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate={0},channels=1 ! "
-                      "tcpclientsink host=127.0.0.1 port={1}".format(AIRPLAY_RATE, aport)]
+                      "tcpclientsink host=127.0.0.1 port={1} async=false".format(AIRPLAY_RATE, aport)]
         if "-vsync" in helptext:        # (1.64 o más nuevo) sin esperas: cam-ui pone cada cosa en su hora
             cmd += ["-vsync", "no"]
         return (["stdbuf", "-oL"] if shutil.which("stdbuf") else []) + cmd
@@ -6767,6 +6768,10 @@ class AirPlayReceiver:
         try:
             libc = ctypes.CDLL(None)
             h = subprocess.run(["uxplay", "-h"], capture_output=True, timeout=20).stdout.decode("utf-8", "replace")
+            v = re.search(r"UxPlay 1\.(\d+)", h)
+            # del 1.64 al 1.70 (Ubuntu 24.04) para y arranca su reproductor en cada cabecera (al empezar y al
+            # girar) y a veces se le cae ahí la imagen de partida; ni el 1.62 de Debian 12 ni el 1.71 de Debian 13
+            self.flaky = bool(v) and 63 < int(v.group(1)) < 71
             vport, aport = self._listen(gen, self._video), self._listen(gen, self._audio)
         except Exception as e:
             log.warning("Duplicar pantalla: %r", e)
@@ -6829,7 +6834,7 @@ class AirPlayReceiver:
         return sid
 
     def _video(self, c, gen):
-        """JPEG con multipartmux: «--camui», cabeceras con Content-Length, línea en blanco, imagen."""
+        """JPEG con multipartmux (async=false: sin esperar a la primera imagen para estar en marcha): «--camui», cabeceras con Content-Length, línea en blanco, imagen."""
         buf, sid, last, sent = b"", None, None, 0.0
         c.settimeout(0.25)
         try:
@@ -17703,7 +17708,9 @@ class CamApp:
                 return
             a = self.airplay
             prog.config(text="No funciona: " + a.error if a.error else
-                        "✔ Llega la pantalla de «{0}».".format(a.client or "iPhone") if a.live else
+                        "✔ Llega la pantalla de «{0}».".format(a.client or "iPhone") + (
+                            "\nLa versión de UxPlay de este sistema a veces se queda parada al empezar o al "
+                            "girar: si pasa, gira el iPhone o vuelve a duplicar." if a.flaky else "") if a.live else
                         "Esperando al iPhone…" + (
                             "\nTienes un cortafuegos (ufw): si no sale en el iPhone, permite {0}:{1} (tcp y "
                             "udp) y 5353/udp.".format(AIRPLAY_PORT, AIRPLAY_PORT + 2) if _ufw_on() else ""))

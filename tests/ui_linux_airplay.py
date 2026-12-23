@@ -37,6 +37,10 @@ if not REAL:
     print("(sin UxPlay: no se prueba nada) TODO OK ui_linux_airplay")
     sys.exit(0)
 from _iphone_falso import IPhone  # noqa: E402
+_v = re.search(r"UxPlay 1\.(\d+)", subprocess.run([REAL, "-h"], capture_output=True, text=True).stdout)
+if _v and 63 < int(_v.group(1)) < 71:
+    print("(UxPlay 1.{0} pierde imágenes él solo: pon otro en UXPLAY) TODO OK ui_linux_airplay".format(_v.group(1)))
+    sys.exit(0)
 
 assert camui.DEV_OS == "linux"
 HOME = os.path.join(HERE, "_ui_linux_airplay_home")

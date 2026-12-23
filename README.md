@@ -136,6 +136,8 @@ cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para 
     en él. «Cámaras → Añadir → Pantalla de un iPhone/iPad («Duplicar pantalla»)» instala UxPlay
     (GPL, programa aparte, de Debian/Ubuntu) y lo enciende. Puertos, si hay cortafuegos: 35000-35002
     (TCP y UDP) y 5353 (UDP). Sin contraseña: mientras está encendido, cualquiera de la wifi puede enviar.
+    Con el UxPlay de Debian 12 (1.62) y 13 (1.71) va bien; el de Ubuntu 24.04 (1.68) a veces se queda parado
+    al empezar o al girar (se arregla girando el iPhone o volviendo a duplicar).
   - **iPhone/iPad**: con la app Larix Screencaster (gratis; el plan gratuito corta a los 5
     minutos): el mismo botón de la página del móvil deja cam-ui esperando y da la dirección lista
     para copiar (pack 69). A mano, también con OBS: en «Añadir cámara de red», «📡 Recibir una emisión» prepara la dirección que
