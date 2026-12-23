@@ -1,5 +1,10 @@
 # Novedades de cam-ui
 
+## pack 72 — 2026.12.23
+- **«Sincronizar» ya no se queda esperando a una pantalla compartida.** La pantalla de un móvil o de un
+  PC no puede ver la claqueta como una cámara: ahora no cuenta, y termina sola con las cámaras. Se queda
+  como estaba respecto al sonido. Si la claqueta la enseña ese mismo móvil, también se mide.
+
 ## pack 71 — 2026.12.23
 - Arreglado: en algunos navegadores de Android, o con «sitio de ordenador» activado, no salía el botón
   «Compartir la pantalla de este móvil».
