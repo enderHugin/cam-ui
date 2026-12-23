@@ -115,7 +115,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.23"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 70                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 71                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -4926,11 +4926,14 @@ var stream = null, timer = null, inflight = 0, seq = 0, facing = "environment", 
 // segundo plano puede dejar de pintarse. Y una pantalla quieta casi no da fotogramas nuevos: se
 // repite el último una vez por segundo, para que cam-ui no la dé por caída.
 var mode = "cam";
-var canScreen = !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
-var isAndroid = /Android/.test(navigator.userAgent);
+// Un Android en modo «sitio de ordenador» dice que es un Linux: se le nota en que se maneja con el dedo.
+var isAndroid = /Android/.test(navigator.userAgent) || (/Linux/.test(navigator.userAgent) &&
+                navigator.maxTouchPoints > 0 && matchMedia("(pointer: coarse)").matches);
 // (un iPad dice que es un Mac: se le nota en que tiene pantalla táctil)
-var isPhone = !canScreen && (isAndroid || /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+var isPhone = (isAndroid || /iPhone|iPad|iPod/.test(navigator.userAgent) ||
               (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
+// (pack 71) hay navegadores de móvil que traen getDisplayMedia aunque siempre falle: ahí no cuenta
+var canScreen = !isPhone && !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
 var tickWorker = null, tickGen = 0, trackReader = null, newFrame = null;
 var lastBlob = null, lastSentAt = 0, lastFrameAt = 0;
 var scrAudio = true;   // pedir su sonido (algún navegador no lo admite y falla: entonces sin él)

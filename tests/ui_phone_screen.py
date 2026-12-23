@@ -65,15 +65,19 @@ const { chromium } = require('playwright');
   const [url, kind] = process.argv.slice(1);
   const ua = {android: 'Mozilla/5.0 (Linux; Android 14; SM-S911B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0 Mobile Safari/537.36',
               ios: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1',
+              trae: 'Mozilla/5.0 (Android 14; Mobile; rv:150.0) Gecko/150.0 Firefox/150.0',
+              ordenador: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0 Safari/537.36',
               pc: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/150.0 Safari/537.36'}[kind];
   const b = await chromium.launch({args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']});
-  const c = await b.newContext({ignoreHTTPSErrors: true, userAgent: ua, viewport: {width: 390, height: 780}});
+  const c = await b.newContext({ignoreHTTPSErrors: true, userAgent: ua, viewport: {width: 390, height: 780},
+                                     ...(kind === 'ordenador' ? {isMobile: true, hasTouch: true} : {})});
   const p = await c.newPage();
-  if (kind !== 'pc') { await p.addInitScript(() => { delete MediaDevices.prototype.getDisplayMedia; }); }
+  if (kind === 'android' || kind === 'ios') { await p.addInitScript(() => { delete MediaDevices.prototype.getDisplayMedia; }); }
   await p.goto(url);
   const vis = s => p.evaluate(x => !!document.querySelector(x).offsetParent, s);
-  const out = {button: await vis('#mscrwrap')};
-  if (kind !== 'pc') {
+  const out = {button: await vis('#mscrwrap'), pcb: await vis('#scrwrap'),
+               touch: await p.evaluate(() => navigator.maxTouchPoints)};
+  if (kind === 'android' || kind === 'ios') {
     await p.click('#start');
     await p.waitForTimeout(2500);
     out.bar = await vis('#mtoscreen');
@@ -124,7 +128,7 @@ def pump(cond, secs, step=0.03):
 def page(kind):
     """La página, en un hilo (cam-ui tiene que seguir atendiendo)."""
     hub = app.phonecam
-    sid = hub.new_session({"android": "Galaxy", "ios": "iPhone", "pc": "PC Windows"}[kind])
+    sid = hub.new_session({"android": "Galaxy", "ios": "iPhone", "pc": "PC Windows"}.get(kind, "Otro"))
     url = "https://127.0.0.1:{0}/cam?t={1}&sid={2}".format(hub.port, hub.token, sid)
     res = {}
 
@@ -146,7 +150,11 @@ try:
 
     # 1) y 2)
     pc, _s = page("pc")
-    assert not pc["button"], pc
+    assert not pc["button"] and pc["pcb"], pc
+    # (pack 71) navegador que trae getDisplayMedia aunque no funcione, y «sitio de ordenador»
+    for k in ("trae", "ordenador"):
+        o, _s = page(k)
+        assert o["button"] and not o["pcb"], (k, o)
     r, cam_sid = page("android")
     assert r["button"] and r["bar"] and not r["err"], r
     assert r["apk"] == camui.PHONE_APP_URL

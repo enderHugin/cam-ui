@@ -1,5 +1,9 @@
 # Novedades de cam-ui
 
+## pack 71 — 2026.12.23
+- Arreglado: en algunos navegadores de Android, o con «sitio de ordenador» activado, no salía el botón
+  «Compartir la pantalla de este móvil».
+
 ## pack 70 — 2026.12.23
 - **«Duplicar pantalla» del iPhone y el iPad, en Linux.** Sin instalar nada en el iPhone: Centro de
   control → Duplicar pantalla → «cam-ui (nombre del PC)», y aparece sola en el mosaico, con el sonido
