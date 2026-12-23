@@ -178,7 +178,7 @@ try:
 
     adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
     assert tap("Detener"), "sin botón Detener"
-    time.sleep(3)
+    time.sleep(8)                                # (alguna imagen puede ir de camino)
     n = hub.latest(s2)[1]
     time.sleep(3)
     assert hub.latest(s2)[1] == n, "sigue mandando"
