@@ -8,6 +8,8 @@ un emulador o un móvil conectado por adb:   python3 android/prueba_emulador.py 
 3) con la app tapada por otra (Ajustes), sigue llegando, y es lo que hay ahora en la pantalla;
 3b) reutiliza las conexiones (una segura nueva por imagen, por wifi, hunde los fotogramas);
 4) al girar el móvil (varias veces), la imagen que llega también gira;
+4b) si la app que se ve no gira la pantalla (videollamada), se gira según cómo se sujeta el móvil;
+4c) si cam-ui se cierra y se vuelve a abrir, sigue solo;
 5) «parar» deja de compartir."""
 import io
 import os
@@ -151,6 +153,28 @@ try:
         assert abs(a.width / a.height - b.width / b.height) < 0.02 and like(a, b) < 15, \
             (k, a.size, b.size, like(a, b))
     print("4) girado y vuelto a girar, 6 veces: llega como se ve OK")
+
+    # la pantalla sigue en vertical (como en una videollamada), pero el móvil se sujeta tumbado
+    adb("shell", "settings", "put", "system", "user_rotation", "0")
+    assert until(lambda: frame().height > frame().width, 20)
+    for g, cuarto in (("9.81:0:0", Image.ROTATE_90), ("-9.81:0:0", Image.ROTATE_270), ("0:9.81:0", None)):
+        adb("emu", "sensor", "set", "acceleration", g)
+        assert until(lambda: (frame().width > frame().height) == (cuarto is not None), 20), (g, frame().size)
+        time.sleep(3)
+        a, b = shot("4b_adb"), frame()
+        b.save(os.path.join(OUT, "4b_llega.png"))
+        a = a.transpose(cuarto) if cuarto is not None else a
+        assert like(a, b) < 15, (g, a.size, b.size, like(a, b))
+    print("4b) pantalla en vertical y móvil tumbado (a un lado y al otro): llega derecha OK")
+
+    port = hub.port                              # se cierra cam-ui y se vuelve a abrir
+    hub.stop()
+    time.sleep(8)
+    hub = camui.PhoneCamHub(deque(), deque())
+    hub.start(port)
+    assert until(lambda: hub.latest(s2) is not None and hub.latest(s2)[1] > 3, 20), "no vuelve"
+    assert hub._new_cam_q, "no se vuelve a añadir"
+    print("4c) cam-ui se cierra y se abre otra vez: el móvil sigue solo OK")
 
     adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
     assert tap("Detener"), "sin botón Detener"

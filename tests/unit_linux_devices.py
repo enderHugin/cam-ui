@@ -232,6 +232,23 @@ time.sleep(0.5)
 t = open(LOG9).read().splitlines()[-1]
 assert ok and how == "x-terminal-emulator" and t.startswith("term -e sh -c ") and \
     "sudo apt-get install -y qv4l2" in t and 'su -c "apt-get install -y qv4l2"' in t, t
+# 9b) (pack 73) hay pkexec pero nadie que abra la ventana (XFCE sin «agente»): a la terminal
+with open(os.path.join(bind, "pkexec"), "w") as f:
+    f.write('#!/bin/sh\necho "No authentication agent found." >&2\nexit 127\n')
+os.chmod(os.path.join(bind, "pkexec"), 0o755)
+st9 = os.path.join(TMP, "algo")
+ok, how = camui.start_root_script(st9 + ".sh", [st9])
+time.sleep(0.5)
+t = open(LOG9).read().splitlines()[-1]
+assert ok and how == "x-terminal-emulator" and "sudo sh " in t and "terminal" in camui.root_where(how), (how, t)
+assert not os.path.exists(st9 + ".rc")
+# y si la ventana sale pero se cancela, se sabe (no se espera para siempre)
+with open(os.path.join(bind, "pkexec"), "w") as f:
+    f.write("#!/bin/sh\nexit 126\n")
+ok, how = camui.start_root_script(st9 + ".sh", [st9])
+time.sleep(0.7)
+assert ok and how == "pkexec" and open(st9 + ".rc").read() == "126" and "contraseña" in open(st9 + ".log").read()
+os.remove(os.path.join(bind, "pkexec"))
 os.remove(os.path.join(bind, "x-terminal-emulator"))
 ok, how = camui.start_apt_install(["qv4l2"])
 assert not ok and camui.apt_install_cmd(["qv4l2"]) == "sudo apt install qv4l2"

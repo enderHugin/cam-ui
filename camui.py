@@ -599,30 +599,83 @@ def linux_secure_boot():
     return False
 
 
-def start_root_script(script, args=()):
-    """Ejecuta un script de sh como administrador: con la ventana de contraseña del escritorio
-    (pkexec) o en una terminal (sudo, o su). No espera. (True, cómo) o (False, por qué)."""
-    q = " ".join(shlex.quote(a) for a in [script] + list(args))
-    if shutil.which("pkexec"):
-        try:
-            subprocess.Popen(["pkexec", "sh", script] + list(args), stdin=subprocess.DEVNULL,
-                             start_new_session=True)
-            return True, "pkexec"
-        except Exception as e:
-            log.info("pkexec: %r", e)
+def _root_terminal(cmd, title=""):
+    """La orden cmd como administrador en una terminal (sudo, o su si el usuario no puede usar sudo).
+    (proceso, qué terminal), o (None, por qué)."""
     t = linux_terminal()
     if not t:
-        return False, "no hay terminal"
-    sh = ('if sudo -n true 2>/dev/null || id -nG | grep -qw -e sudo -e admin -e wheel; then '
-          'sudo sh {0}; else echo "(contraseña de root)"; su -c "sh {0}"; fi; '
-          'echo; echo "Pulsa Intro para cerrar."; read x').format(q.replace('"', '\\"'))
-    args_t = [t, "--disable-server", "-x", "sh", "-c", sh] if t == "xfce4-terminal" else \
+        return None, "no hay terminal"
+    sh = ('{2}if sudo -n true 2>/dev/null || id -nG | grep -qw -e sudo -e admin -e wheel; then '
+          'sudo {0}; else echo "(contraseña de root)"; su -c "{1}"; fi; '
+          'echo; echo "Listo. Pulsa Intro para cerrar."; read x').format(
+              cmd, cmd.replace('"', '\\"'), 'echo "cam-ui: {0}"; echo; '.format(title) if title else "")
+    a = [t, "--disable-server", "-x", "sh", "-c", sh] if t == "xfce4-terminal" else \
         ([t, "--", "sh", "-c", sh] if t == "gnome-terminal" else [t, "-e", "sh", "-c", sh])
     try:
-        subprocess.Popen(args_t, stdin=subprocess.DEVNULL, start_new_session=True)
-        return True, t
+        return subprocess.Popen(a, stdin=subprocess.DEVNULL, start_new_session=True), t
     except Exception as e:
-        return False, repr(e)
+        return None, repr(e)
+
+
+ROOT_AGENT_WAIT = 1.2       # (s) lo que tarda pkexec, de sobra, en decir que no hay quien pida la contraseña
+
+
+def start_as_root(argv, title="", rc_file=None):
+    """argv como administrador: con la ventana de contraseña del escritorio (pkexec) o en una terminal
+    (sudo, o su). (True, cómo) o (False, por qué). No espera a que acabe.
+
+    (pack 73) Que haya pkexec no quiere decir que haya ventana: la abre un programa aparte (el «agente»
+    de polkit) que en algunos escritorios (un XFCE ligero) no está; entonces pkexec se cierra al momento y
+    cam-ui se quedaba esperando una contraseña que nadie pedía. En ese caso, a la terminal. Y si se cancela
+    la contraseña, se anota en rc_file para que la ventana de cam-ui no espere para siempre."""
+    cmd = " ".join(shlex.quote(a) for a in argv)
+    if shutil.which("pkexec"):
+        try:
+            p = subprocess.Popen(["pkexec"] + list(argv), stdin=subprocess.DEVNULL,
+                                 stderr=subprocess.PIPE, start_new_session=True)
+        except Exception as e:
+            log.info("pkexec: %r", e)
+        else:
+            err = []
+
+            def watch():
+                for ln in p.stderr:
+                    if len(err) < 40:
+                        err.append(ln.decode("utf-8", "replace"))
+                rc = p.wait()
+                if rc in (126, 127) and rc_file and not os.path.exists(rc_file) and not moved:
+                    try:
+                        with open(os.path.splitext(rc_file)[0] + ".log", "w", encoding="utf-8") as f:
+                            f.write("no se dio la contraseña (o no era)")
+                        with open(rc_file, "w") as f:
+                            f.write(str(rc))
+                    except OSError:
+                        pass
+            moved = []
+            try:
+                rc = p.wait(ROOT_AGENT_WAIT)
+            except subprocess.TimeoutExpired:
+                rc = None
+            if rc != 127:                     # en marcha (o ya hecho): la ventana está puesta
+                threading.Thread(target=watch, daemon=True).start()
+                return True, "pkexec"
+            moved.append(1)
+            log.info("pkexec no pudo pedir la contraseña (%s): en una terminal",
+                     p.stderr.read().decode("utf-8", "replace").strip()[-200:])
+    p, how = _root_terminal(cmd, title)
+    return p is not None, how
+
+
+def start_root_script(script, args=()):
+    """Ejecuta un script de sh como administrador (ver start_as_root). args[0]: dónde deja el script su
+    resultado (args[0].rc y .log)."""
+    return start_as_root(["sh", script] + list(args), rc_file=args[0] + ".rc" if args else None)
+
+
+def root_where(how):
+    """Dónde hay que escribir la contraseña, según lo que devolvió start_as_root."""
+    return "en la ventana que se ha abierto" if how == "pkexec" else \
+        "en la terminal que se ha abierto (al escribirla no se ve nada: es normal)"
 
 
 def v4l2_list_cameras():
@@ -4612,6 +4665,7 @@ PHONECAM_PAIR_TIMEOUT = 90             # sin escanear este QR de emparejamiento 
 # tenga que mirar la pantalla del PC otra vez. Se guarda aparte del resto de la configuración
 # (no en config.json) para poder "olvidar" uno sin tocar nada más.
 PHONECAM_DEVICES_FILE = os.path.join(HERE, "phonecam_devices.json")
+PHONECAM_RESUME_S = 12 * 3600    # (pack 73) un móvil que mandaba al cerrar cam-ui puede seguir al reabrirlo
 PHONECAM_CERT_FILE = os.path.join(HERE, "phonecam_cert.pem")
 PHONECAM_KEY_FILE = os.path.join(HERE, "phonecam_key.pem")
 # CA local (ver _phonecam_ensure_ca): firma el certificado de arriba en vez de que se firme a sí
@@ -6387,7 +6441,7 @@ class PhoneCamHub:
         ctx.load_cert_chain(cert, key)
         self.token = secrets.token_urlsafe(16)
         with self._lk:
-            self._sessions = {}
+            self._sessions = self._load_live()
         local_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _PhoneCamLocalHandler)
         local_srv.hub = self
         threading.Thread(target=local_srv.serve_forever, daemon=True).start()
@@ -6430,13 +6484,16 @@ class PhoneCamHub:
                     pass
         self._https_srv = self._local_srv = self._cert_srv = self.port = self.token = None
         with self._lk:
+            if self._sessions:
+                self._save_live()
             self._sessions = {}
             self._cond.notify_all()
 
     def new_session(self, name, ip=None):
         sid = secrets.token_urlsafe(9)
         with self._lk:
-            used = {s["name"] for s in self._sessions.values()}
+            # (las de la otra vez que aún no han vuelto no cuentan: ese nombre está libre)
+            used = {s["name"] for s in self._sessions.values() if not s.get("old") or s["announced"]}
             nm, n = name, 2
             while nm in used:
                 nm = "{0} #{1}".format(name, n)
@@ -6496,6 +6553,7 @@ class PhoneCamHub:
             if not s["announced"]:
                 s["announced"] = True
                 announce = s["name"]
+                self._save_live()
         if announce is not None:
             local_url = "http://127.0.0.1:{0}/phonecam/{1}.mjpg".format(self.local_port, sid)
             self._new_cam_q.append((announce, local_url))
@@ -6573,6 +6631,35 @@ class PhoneCamHub:
     # a diferencia de self._sessions (en memoria, se olvida al apagar «Cámara del móvil»), esto
     # vive en disco y sobrevive a apagar/encender e incluso a cerrar cam-ui del todo.
 
+    @staticmethod
+    def _live_file():
+        return os.path.splitext(PHONECAM_DEVICES_FILE)[0] + "_abiertos.json"
+
+    def _save_live(self):
+        """(con _lk) Las conexiones que han mandado imagen, para que sigan valiendo al reabrir."""
+        now = time.time()
+        d = dict((k, {"name": s["name"], "t": s["ts"] or s.get("old") or now, "screen": bool(s.get("screen"))})
+                 for k, s in self._sessions.items() if s["announced"] or s.get("old"))
+        try:
+            fd = os.open(self._live_file(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+        except OSError as e:
+            log.info("móviles conectados: %r", e)
+
+    def _load_live(self):
+        out = {}
+        try:
+            with open(self._live_file(), encoding="utf-8") as f:
+                d = json.load(f)
+            for k, v in d.items():
+                if re.match(r"^[A-Za-z0-9_-]{8,64}$", k) and 0 <= time.time() - v["t"] < PHONECAM_RESUME_S:
+                    out[k] = {"name": str(v["name"])[:80], "jpeg": None, "ts": 0.0, "gen": 0, "announced": False,
+                              "st": _PhoneStats(), "ip": None, "old": v["t"], "screen": bool(v.get("screen"))}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        return out
+
     def add_device(self, secret, name):
         with self._lk:
             devices = _phonecam_load_devices()
@@ -6632,6 +6719,9 @@ class PhoneCamHub:
                 return False
             del devices[secret]
             _phonecam_save_devices(devices)
+            for k in [k for k, s in self._sessions.items() if s.get("old") and not s["announced"]]:
+                del self._sessions[k]                   # olvidado: tampoco vuelve solo
+            self._save_live()
             return True
 
     def list_devices(self):
@@ -10603,29 +10693,7 @@ def start_apt_install(pkgs):
     """Lanza la instalación de paquetes de Debian: con la ventana de contraseña del escritorio
     (pkexec) si la hay; si no, en una terminal (sudo, o su si tu usuario no es administrador). No
     espera: quien llama comprueba él mismo si ya está (cada segundo). (True, cómo) o (False, por qué)."""
-    pk = " ".join(pkgs)
-    if shutil.which("pkexec"):
-        try:
-            subprocess.Popen(["pkexec", "apt-get", "install", "-y"] + list(pkgs),
-                             stdin=subprocess.DEVNULL, start_new_session=True)
-            return True, "pkexec"
-        except Exception as e:
-            log.info("pkexec: %r", e)
-    t = linux_terminal()
-    if not t:
-        return False, "no hay terminal"
-    script = ('echo "cam-ui: instalando {0}"; echo; '
-              'if sudo -n true 2>/dev/null || id -nG | grep -qw -e sudo -e admin -e wheel; then '
-              'sudo apt-get install -y {0}; '
-              'else echo "(contraseña de root)"; su -c "apt-get install -y {0}"; fi; '
-              'echo; echo "Listo. Pulsa Intro para cerrar."; read x').format(pk)
-    args = [t, "--disable-server", "-x", "sh", "-c", script] if t == "xfce4-terminal" else \
-        ([t, "--", "sh", "-c", script] if t == "gnome-terminal" else [t, "-e", "sh", "-c", script])
-    try:
-        subprocess.Popen(args, stdin=subprocess.DEVNULL, start_new_session=True)
-        return True, t
-    except Exception as e:
-        return False, repr(e)
+    return start_as_root(["apt-get", "install", "-y"] + list(pkgs), title="instalando " + " ".join(pkgs))
 
 
 def startup_supported():
@@ -16998,8 +17066,8 @@ class CamApp:
                 prog.config(text="No se pudo abrir la ventana de contraseña ({0}). En una terminal: "
                                  "sudo sh {1} {2}".format(how, script, st))
                 return
-            prog.config(text="Poniéndola… escribe tu contraseña en la ventana que se ha abierto (la "
-                             "primera vez tarda un par de minutos: instala el módulo).")
+            prog.config(text="Poniéndola… escribe tu contraseña {0}. La primera vez tarda un par de "
+                             "minutos: instala el módulo.".format(root_where(how)))
             for b in acts:
                 b.state(["disabled"])
             info["tries"] = 0
@@ -17783,7 +17851,7 @@ class CamApp:
                 prog.config(text="No se pudo abrir la ventana de contraseña ({0}). En una terminal: "
                                  "sudo sh {1} {2}".format(how, st + ".sh", st))
                 return
-            prog.config(text="Instalando… escribe tu contraseña en la ventana que se ha abierto.")
+            prog.config(text="Instalando… escribe tu contraseña {0}.".format(root_where(how)))
             act.state(["disabled"])
             info["waiting"] = True
             top.after(1000, wait)

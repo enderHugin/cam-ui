@@ -2,9 +2,14 @@
 
 ## pack 73 — 2026.12.23
 - **App de Android 1.1** (hay que descargarla otra vez desde la página del móvil; se instala encima):
-  - Muchos más fotogramas por segundo por wifi: abría una conexión segura nueva para cada imagen; ahora
-    las reutiliza. Y si la wifi o el móvil no dan para más, baja antes de tamaño para ir fluida.
-  - El giro ya no depende de que Android avise: la app mira ella misma cómo está la pantalla.
+  - Más fotogramas por segundo por wifi: abría una conexión segura nueva para cada imagen; ahora las
+    reutiliza. Si la wifi o el móvil no dan para más, baja antes de tamaño, y vuelve a subir si va sobrada.
+  - **Giro en las videollamadas**: esas apps tumban su imagen sin girar la pantalla, así que nadie avisa.
+    Ahora la app mira cómo sujetas el móvil y manda la imagen derecha (se puede quitar en la app).
+  - Aguanta hasta diez minutos sin cam-ui.
+- **Al cerrar cam-ui y volver a abrirlo, el móvil que estaba mandando vuelve solo** a su sitio.
+- **Linux: la cámara virtual (y otras instalaciones) se quedaba esperando una contraseña que nadie pedía**
+  en escritorios sin ventana para ello (XFCE ligero). Ahora la pide en una terminal, y si se cancela, lo dice.
 
 ## pack 72 — 2026.12.23
 - **«Sincronizar» ya no se queda esperando a una pantalla compartida.** La pantalla de un móvil o de un

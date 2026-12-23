@@ -15,6 +15,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.Matrix;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
 import android.hardware.display.DisplayManager;
@@ -36,6 +37,7 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
 import android.view.Display;
+import android.view.OrientationEventListener;
 import java.io.ByteArrayOutputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -45,6 +47,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class PantallaService extends Service {
     static volatile boolean activo = false;
     static volatile String estado = "", aviso = "";
+    /** Girar la imagen según cómo se sujeta el móvil, aunque la app que se ve no gire (videollamadas). */
+    static volatile boolean girar = true;
 
     private static final String T = "camui-pantalla", CANAL = "compartir";
     private static final int FPS = 20, A_LA_VEZ = 3, HZ = 48000;
@@ -63,6 +67,7 @@ public class PantallaService extends Service {
     // lo que sigue, solo desde «bucle» (salvo lo atómico o volatile)
     private volatile byte[] ultimo;
     private long seq, tUltimo, tNivel, tGiro;
+    private volatile long tFallo;
     private int msHacer;
     private final AtomicInteger enviando = new AtomicInteger(), buenos = new AtomicInteger(), malos = new AtomicInteger();
     private volatile long tBueno;
@@ -124,6 +129,7 @@ public class PantallaService extends Service {
         tUltimo = 0;
         malos.set(0); buenos.set(0); enviando.set(0);
         msEnvio = msHacer = 0;
+        mirarPostura();
         envios = Executors.newFixedThreadPool(A_LA_VEZ);
         hilo = new HandlerThread("pantalla");
         hilo.start();
@@ -142,8 +148,34 @@ public class PantallaService extends Service {
     @SuppressWarnings("deprecation")
     private Point medida() {
         Point p = new Point();
-        ((DisplayManager) getSystemService(DISPLAY_SERVICE)).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(p);
+        Display d = ((DisplayManager) getSystemService(DISPLAY_SERVICE)).getDisplay(Display.DEFAULT_DISPLAY);
+        d.getRealSize(p);
+        // Hay apps que no giran la pantalla: tumban ellas lo que enseñan (una videollamada). Android sigue
+        // en vertical y no avisa a nadie; se sabe por cómo se sujeta el móvil. Al revés, no: un vídeo a
+        // pantalla completa con el móvil derecho ya llega bien.
+        if (posible != sujeto && SystemClock.elapsedRealtime() - tPosible > 1000) sujeto = posible;
+        int q = sujeto < 0 ? 0 : (sujeto - d.getRotation()) & 3;
+        cuartos = girar && p.y > p.x && (q & 1) == 1 ? q : 0;
         return p;
+    }
+
+    private OrientationEventListener postura;
+    private volatile int posible = -1, sujeto = -1, cuartos; // cuartos de vuelta, como Display.getRotation()
+    private volatile long tPosible;
+
+    private void mirarPostura() {
+        posible = sujeto = -1;
+        postura = new OrientationEventListener(this) {
+            @Override public void onOrientationChanged(int o) {
+                if (o < 0) return; // tumbado en una mesa: como estaba
+                int k = ((o + 45) / 90) % 4;
+                int lejos = Math.abs(o - k * 90);
+                if (Math.min(lejos, 360 - lejos) > 30) return;
+                k = (4 - k) % 4;
+                if (k != posible) { posible = k; tPosible = SystemClock.elapsedRealtime(); }
+            }
+        };
+        if (postura.canDetectOrientation()) postura.enable();
     }
 
     /** Tamaño de lo que se manda: el de la pantalla (girada o no), reducido al nivel de calidad. */
@@ -181,10 +213,11 @@ public class PantallaService extends Service {
     };
 
     private void copiar(long t) {
-        if (t - tBueno > 60000) { ui.post(() -> parar("Se perdió la conexión con cam-ui.")); return; }
+        // (diez minutos: si se cierra cam-ui y se vuelve a abrir, sigue solo)
+        if (t - tBueno > 600000) { ui.post(() -> parar("Se perdió la conexión con cam-ui.")); return; }
         // ¿ha girado? No todos los móviles avisan (o no a un servicio): se mira, que no cuesta nada
         if (t - tGiro > 250) { tGiro = t; ajustar(); }
-        if (enviando.get() >= A_LA_VEZ) return;
+        if (enviando.get() >= A_LA_VEZ || t - tFallo < 1000) return;
         byte[] jpg = null;
         long enc = 0;
         int w = 0, h = 0;
@@ -197,7 +230,15 @@ public class PantallaService extends Service {
                 Bitmap b = Bitmap.createBitmap(fila, h, Bitmap.Config.ARGB_8888);
                 b.copyPixelsFromBuffer(pl.getBuffer());
                 im.close();
-                if (fila != w) { Bitmap c = Bitmap.createBitmap(b, 0, 0, w, h); b.recycle(); b = c; }
+                int q = cuartos;
+                if (fila != w || q != 0) {
+                    Matrix m = new Matrix();
+                    m.postRotate(-90 * q);
+                    Bitmap c = Bitmap.createBitmap(b, 0, 0, w, h, m, false);
+                    b.recycle();
+                    b = c;
+                    w = b.getWidth(); h = b.getHeight();
+                }
                 ByteArrayOutputStream o = new ByteArrayOutputStream(200000);
                 b.compress(Bitmap.CompressFormat.JPEG, 80, o);
                 b.recycle();
@@ -224,13 +265,15 @@ public class PantallaService extends Service {
                     buenos.incrementAndGet(); malos.set(0);
                     estado = sonando ? "✅ Llega la imagen y el sonido." : "✅ Llega la imagen (sin sonido).";
                 } else if (c == 404 && malos.incrementAndGet() > 5) ui.post(() -> parar("cam-ui ha cerrado esta conexión. Vuelve a tocar «Compartir la pantalla» en su página."));
-            } catch (Exception x) { estado = "⚠️ Sin conexión con cam-ui ahora mismo…"; Log.i(T, "envio: " + x); }
+            } catch (Exception x) { tFallo = SystemClock.elapsedRealtime(); estado = "⚠️ Sin conexión con cam-ui ahora mismo…"; Log.i(T, "envio: " + x); }
             finally { enviando.decrementAndGet(); }
         });
         // la wifi (o el móvil, haciendo las imágenes) no da para unos 15 por segundo: un escalón menos
         if (auto && nivel < LADOS.length - 1 && t - tNivel > 3000 && (msEnvio > A_LA_VEZ * 67 || msHacer > 60)) {
             Log.i(T, "más pequeña: envío " + msEnvio + " ms, hacerla " + msHacer + " ms");
             nivel++; tNivel = t; msEnvio = msHacer = 0; ajustar();
+        } else if (auto && nivel > 1 && t - tNivel > 30000 && msEnvio > 0 && msEnvio < 60 && msHacer < 25) {
+            nivel--; tNivel = t; msEnvio = msHacer = 0; ajustar(); // va sobrado: se prueba otra vez más grande
         }
     }
 
@@ -274,6 +317,7 @@ public class PantallaService extends Service {
 
     private synchronized void soltar() {
         activo = false;
+        if (postura != null) { postura.disable(); postura = null; }
         MediaProjection p = proyeccion;
         proyeccion = null;
         if (hilo != null) { hilo.quit(); hilo = null; }
