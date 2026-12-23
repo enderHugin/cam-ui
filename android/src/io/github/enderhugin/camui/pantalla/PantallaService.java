@@ -35,7 +35,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
-import android.view.WindowManager;
+import android.view.Display;
 import java.io.ByteArrayOutputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -61,8 +61,9 @@ public class PantallaService extends Service {
     private int ancho, alto, nivel = 1;
     private boolean auto = true;
     // lo que sigue, solo desde «bucle» (salvo lo atómico o volatile)
-    private byte[] ultimo;
-    private long seq, tUltimo, tNivel;
+    private volatile byte[] ultimo;
+    private long seq, tUltimo, tNivel, tGiro;
+    private int msHacer;
     private final AtomicInteger enviando = new AtomicInteger(), buenos = new AtomicInteger(), malos = new AtomicInteger();
     private volatile long tBueno;
     private volatile int msEnvio;
@@ -112,7 +113,6 @@ public class PantallaService extends Service {
         final MediaProjection esta = proyeccion;
         proyeccion.registerCallback(new MediaProjection.Callback() {
             @Override public void onStop() { if (proyeccion == esta) parar("Se ha dejado de compartir."); }
-            @Override public void onCapturedContentResize(int w, int h) { if (proyeccion == esta && w > 0 && h > 0) { real = new Point(w, h); ajustar(); } }
         }, ui);
         activo = true;
         estado = "Conectando…";
@@ -123,11 +123,11 @@ public class PantallaService extends Service {
         seq = System.currentTimeMillis() / 20;
         tUltimo = 0;
         malos.set(0); buenos.set(0); enviando.set(0);
+        msEnvio = msHacer = 0;
         envios = Executors.newFixedThreadPool(A_LA_VEZ);
         hilo = new HandlerThread("pantalla");
         hilo.start();
         bucle = new Handler(hilo.getLooper());
-        real = null;
         ajustar();
         final Envio e = envio;
         envios.execute(() -> {
@@ -138,21 +138,23 @@ public class PantallaService extends Service {
             sonido(esta, e);
     }
 
-    private Point real; // tamaño de lo que se comparte, si es una sola app (Android 14); null: la pantalla
+    /** La pantalla del móvil, como está ahora (girada o no). */
+    @SuppressWarnings("deprecation")
+    private Point medida() {
+        Point p = new Point();
+        ((DisplayManager) getSystemService(DISPLAY_SERVICE)).getDisplay(Display.DEFAULT_DISPLAY).getRealSize(p);
+        return p;
+    }
 
     /** Tamaño de lo que se manda: el de la pantalla (girada o no), reducido al nivel de calidad. */
-    @SuppressWarnings("deprecation")
     private synchronized void ajustar() {
         if (proyeccion == null) return;
-        Point p = real;
-        if (p == null) {
-            p = new Point();
-            ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealSize(p);
-        }
+        Point p = medida();
         float k = Math.min(1f, LADOS[nivel] / (float) Math.max(p.x, p.y));
         int w = Math.max(2, Math.round(p.x * k / 2) * 2), h = Math.max(2, Math.round(p.y * k / 2) * 2);
         if (vd != null && w == ancho && h == alto) return;
         ancho = w; alto = h;
+        ultimo = null; // (la imagen de antes de girar ya no vale)
         ImageReader viejo = lector;
         lector = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3);
         int dpi = getResources().getDisplayMetrics().densityDpi;
@@ -180,6 +182,8 @@ public class PantallaService extends Service {
 
     private void copiar(long t) {
         if (t - tBueno > 60000) { ui.post(() -> parar("Se perdió la conexión con cam-ui.")); return; }
+        // ¿ha girado? No todos los móviles avisan (o no a un servicio): se mira, que no cuesta nada
+        if (t - tGiro > 250) { tGiro = t; ajustar(); }
         if (enviando.get() >= A_LA_VEZ) return;
         byte[] jpg = null;
         long enc = 0;
@@ -199,10 +203,11 @@ public class PantallaService extends Service {
                 b.recycle();
                 jpg = ultimo = o.toByteArray();
                 enc = SystemClock.elapsedRealtime() - t;
+                msHacer = (int) (0.8 * msHacer + 0.2 * enc);
             }
         }
         // pantalla quieta: Android no da fotogramas nuevos; se repite el último cada segundo
-        if (jpg == null) { if (ultimo == null || t - tUltimo < 1000) return; jpg = ultimo; }
+        if (jpg == null) { jpg = ultimo; if (jpg == null || t - tUltimo < 1000) return; }
         tUltimo = t;
         final byte[] d = jpg;
         final long n = ++seq;
@@ -222,8 +227,11 @@ public class PantallaService extends Service {
             } catch (Exception x) { estado = "⚠️ Sin conexión con cam-ui ahora mismo…"; Log.i(T, "envio: " + x); }
             finally { enviando.decrementAndGet(); }
         });
-        // la wifi no da para más (cada envío tarda demasiado para llegar a unos 10 fps): un escalón menos
-        if (auto && nivel < LADOS.length - 1 && t - tNivel > 4000 && msEnvio > A_LA_VEZ * 100) { nivel++; tNivel = t; msEnvio = 0; ajustar(); }
+        // la wifi (o el móvil, haciendo las imágenes) no da para unos 15 por segundo: un escalón menos
+        if (auto && nivel < LADOS.length - 1 && t - tNivel > 3000 && (msEnvio > A_LA_VEZ * 67 || msHacer > 60)) {
+            Log.i(T, "más pequeña: envío " + msEnvio + " ms, hacerla " + msHacer + " ms");
+            nivel++; tNivel = t; msEnvio = msHacer = 0; ajustar();
+        }
     }
 
     @TargetApi(29)

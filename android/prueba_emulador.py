@@ -6,6 +6,7 @@ un emulador o un móvil conectado por adb:   python3 android/prueba_emulador.py 
 1) se instala y se abre con el enlace de la página; se aceptan los permisos y «compartir»;
 2) llega la pantalla (la que se ve: se compara con una captura de adb), con su forma, y sonido;
 3) con la app tapada por otra (Ajustes), sigue llegando, y es lo que hay ahora en la pantalla;
+3b) reutiliza las conexiones (una segura nueva por imagen, por wifi, hunde los fotogramas);
 4) al girar el móvil (varias veces), la imagen que llega también gira;
 5) «parar» deja de compartir."""
 import io
@@ -69,6 +70,16 @@ def until(cond, secs):
     return False
 
 
+CONEX = []                                       # cada conexión nueva que abre la app
+_setup = camui._PhoneCamHandler.setup
+
+
+def setup(self):
+    CONEX.append(time.time())
+    _setup(self)
+
+
+camui._PhoneCamHandler.setup = setup
 hub = camui.PhoneCamHub(deque(), deque())
 hub.start(8555)
 sid = hub.new_session("Android")
@@ -123,6 +134,10 @@ try:
     assert like(a, b) < 12, like(a, b)
     print("3) con la app tapada, sigue llegando lo que hay en la pantalla ({0:.1f} fotogramas/s en el emulador) "
           "OK".format((n1 - n0) / (t1 - t0)))
+
+    n = hub._sessions[s2]["gen"]
+    assert n > 60 and len(CONEX) < 20, (n, len(CONEX))      # (3 a la vez y la del sonido, y se reutilizan)
+    print("3b) {0} imágenes por {1} conexiones: se reutilizan OK".format(n, len(CONEX)))
 
     adb("shell", "settings", "put", "system", "accelerometer_rotation", "0")
     adb("shell", "settings", "put", "system", "user_rotation", "1")

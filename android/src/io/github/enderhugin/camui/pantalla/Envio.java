@@ -6,13 +6,16 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
+import java.net.Socket;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
+import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocketFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
@@ -22,6 +25,13 @@ import javax.net.ssl.X509TrustManager;
  *  El certificado de cam-ui es suyo propio: en vez de fiarse de cualquiera, solo vale el que tenga la
  *  huella que venía en el enlace. Y solo a equipos de la red local. */
 public final class Envio {
+    // lo que identifica a cam-ui es la huella, no el nombre. Tiene que ser SIEMPRE el mismo objeto: Android
+    // solo reutiliza la conexión si lo es; con uno nuevo por envío (como en la 1.0), cada imagen abría una
+    // conexión segura nueva, y por wifi quedaban muy pocos fotogramas por segundo
+    private static final HostnameVerifier NOMBRE = new HostnameVerifier() {
+        public boolean verify(String x, SSLSession y) { return true; }
+    };
+
     private final String base, sid;
     private final SSLSocketFactory ssl;
 
@@ -44,7 +54,22 @@ public final class Envio {
             }
             public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
         } }, new SecureRandom());
-        ssl = c.getSocketFactory();
+        ssl = new SinEsperas(c.getSocketFactory());
+    }
+
+    /** Conexiones que mandan cada trozo en cuanto lo tienen (si no, el final de cada imagen puede esperar). */
+    private static final class SinEsperas extends SSLSocketFactory {
+        private final SSLSocketFactory f;
+        SinEsperas(SSLSocketFactory f) { this.f = f; }
+        private static Socket ya(Socket s) throws IOException { s.setTcpNoDelay(true); return s; }
+        public String[] getDefaultCipherSuites() { return f.getDefaultCipherSuites(); }
+        public String[] getSupportedCipherSuites() { return f.getSupportedCipherSuites(); }
+        public Socket createSocket() throws IOException { return ya(f.createSocket()); }
+        public Socket createSocket(Socket s, String h, int p, boolean c) throws IOException { ya(s); return f.createSocket(s, h, p, c); }
+        public Socket createSocket(String h, int p) throws IOException { return ya(f.createSocket(h, p)); }
+        public Socket createSocket(String h, int p, InetAddress l, int q) throws IOException { return ya(f.createSocket(h, p, l, q)); }
+        public Socket createSocket(InetAddress h, int p) throws IOException { return ya(f.createSocket(h, p)); }
+        public Socket createSocket(InetAddress h, int p, InetAddress l, int q) throws IOException { return ya(f.createSocket(h, p, l, q)); }
     }
 
     /** true si ese equipo es de la red local (o de una VPN personal tipo Tailscale). Usa la red. */
@@ -68,7 +93,7 @@ public final class Envio {
     private int post(String ruta, byte[] d, int n, String... cab) throws IOException {
         HttpsURLConnection h = (HttpsURLConnection) new URL(base + ruta + sid).openConnection();
         h.setSSLSocketFactory(ssl);
-        h.setHostnameVerifier((x, y) -> true); // lo que identifica a cam-ui es la huella, no el nombre
+        h.setHostnameVerifier(NOMBRE);
         h.setInstanceFollowRedirects(false);
         h.setConnectTimeout(5000);
         h.setReadTimeout(8000);

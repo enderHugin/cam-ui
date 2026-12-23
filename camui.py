@@ -115,7 +115,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.23"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 72                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 73                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -4572,7 +4572,7 @@ PHONECAM_JPEG_QUALITY = 0.82
 # en iPhone/iPad, Larix Screencaster hacia una emisión que cam-ui deja esperando (ver _is_listen_spec).
 PHONE_APP_URL = "https://enderhugin.github.io/cam-ui/cam-ui-pantalla.apk"
 PHONE_APP_ID = "io.github.enderhugin.camui.pantalla"
-PHONE_APP_VERSION = 1                      # el versionCode publicado (android/VERSION)
+PHONE_APP_VERSION = 2                      # el versionCode publicado (android/VERSION)
 PHONECAM_JPEG_MAX = 6 * 1024 * 1024    # tope de tamaño por fotograma recibido, contra abusos
 PHONECAM_STALE_SECONDS = 8             # sin fotogramas nuevos este tiempo: la cámara se da por caída
 PHONECAM_STATS_SECONDS = 5.0           # cada cuánto se anota en camui.log cómo llega cada móvil

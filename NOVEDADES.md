@@ -1,5 +1,11 @@
 # Novedades de cam-ui
 
+## pack 73 — 2026.12.23
+- **App de Android 1.1** (hay que descargarla otra vez desde la página del móvil; se instala encima):
+  - Muchos más fotogramas por segundo por wifi: abría una conexión segura nueva para cada imagen; ahora
+    las reutiliza. Y si la wifi o el móvil no dan para más, baja antes de tamaño para ir fluida.
+  - El giro ya no depende de que Android avise: la app mira ella misma cómo está la pantalla.
+
 ## pack 72 — 2026.12.23
 - **«Sincronizar» ya no se queda esperando a una pantalla compartida.** La pantalla de un móvil o de un
   PC no puede ver la claqueta como una cámara: ahora no cuenta, y termina sola con las cámaras. Se queda
