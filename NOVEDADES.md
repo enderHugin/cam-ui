@@ -1,5 +1,11 @@
 # Novedades de cam-ui
 
+## pack 75 — 2026.12.24
+- **Sincronizar la pantalla de un móvil con más precisión**: si abres la claqueta en el mismo móvil que
+  comparte su pantalla, se mide el parpadeo de verdad, como en una cámara (la ventana ahora lo dice). Si esa
+  pantalla llega a muy pocas imágenes por segundo, eso mediría de más, y entonces se usan los relojes.
+- Una pantalla que parpadea entera ya no puede dar por vista la claqueta a la casilla de al lado.
+
 ## pack 74 — 2026.12.24
 - **«Sincronizar» también pone a tiempo las pantallas compartidas.** No pueden ver la claqueta, pero también
   llegan tarde. Ahora se miden solas, sin enseñarles nada: cam-ui sabe cuándo parpadea el móvil y cuánto

@@ -1,9 +1,10 @@
 # ui_sync_screens.py
 """«Sincronizar» con pantallas compartidas en el mosaico (packs 72 y 74; hace falta un display). El mismo
-mundo de mentira que ui_sync.py, con dos cámaras y tres pantallas:
+mundo de mentira que ui_sync.py, con dos cámaras y cuatro pantallas:
 - la de un Galaxy, quieta (manda una imagen por segundo) y que tarda 350 ms en llegar: no ve la claqueta,
   pero se mide sola con los relojes y queda a la vez que las cámaras;
 - la del mismo móvil que enseña la claqueta: sale en ella de verdad, y vale lo que se ve (no lo que diga);
+- otra del mismo móvil pero a 3 imágenes por segundo: saldría 100-200 ms de más; pasa a los relojes;
 - la de un aparato que no dice lo que tarda: no se la espera, y se avisa.
 Termina sola, y al acabar no queda nada pintado."""
 import os
@@ -38,6 +39,18 @@ def screen_self():
         time.sleep(0.04)
 
 
+def screen_self_slow():
+    """Otra del mismo móvil, pero a 3 imágenes por segundo: cada una se queda puesta de más."""
+    sid, k = app.phonecam.new_session("Pantalla de Lento"), 0
+    while not stop.is_set():
+        k += 1
+        x, on = World.at(time.time() - 0.3)
+        b = io.BytesIO()
+        Image.new("RGB", (180, 320), (250,) * 3 if on else (12,) * 3).save(b, format="JPEG")
+        app.phonecam.feed(sid, b.getvalue(), "enc=50;post=220;w=180;h=320", seq=k, ip="127.0.0.1")
+        time.sleep(0.33)
+
+
 def screen_mute():
     sid, k = app.phonecam.new_session("PC Windows"), 0
     while not stop.is_set():
@@ -50,11 +63,11 @@ try:
     assert pump(lambda: app.phonecam.active and not app.busy, 15)
     for i, (name, lat, fps) in enumerate(CAMS):
         threading.Thread(target=camera, args=(app, i, name, lat, fps), daemon=True).start()
-    for f_ in (screen_quiet, screen_self, screen_mute):
+    for f_ in (screen_quiet, screen_self, screen_self_slow, screen_mute):
         threading.Thread(target=f_, daemon=True).start()
-    assert pump(lambda: len(app.order) == 5 and app.previewing and not app.busy and
+    assert pump(lambda: len(app.order) == 6 and app.previewing and not app.busy and
                 app.eng.frame_count > 30, 90), app.order
-    L = dict((k, next(l for l in app.order if k in l)) for k in ("Cam1", "Cam2", "Galaxy", "Pixel", "Windows"))
+    L = dict((k, next(l for l in app.order if k in l)) for k in ("Cam1", "Cam2", "Galaxy", "Pixel", "Lento", "Windows"))
     app.sync_open()
     pump(lambda: False, 1.5)
     assert sorted(r_["n"] for r_ in app._sync_devs()["rows"]) == sorted(v for k, v in L.items() if k != "Windows")
@@ -69,17 +82,18 @@ try:
     fin = out["final"]
     assert fin["state"] == "hecho", fin
     assert sorted(out["marks"]) == sorted(v for k, v in L.items() if k != "Windows"), out["marks"]
-    assert out["bits"] * BIT < 16, out["bits"]                       # sola, y pronto (no a los 80 s)
+    assert out["bits"] * BIT < 22, out["bits"]                       # sola, y pronto (no a los 80 s)
     assert {"pantalla: no hace falta", "se mide sola"} <= out["shown"], out["shown"]
     assert not any("Galaxy" in m for m in out["msgs"][:-1]), out["msgs"]      # no se pide enseñarle nada
-    base = lates[L["Cam1"]] - 0.10
-    got = dict((k, (lates[L[k]] - base) * 1000) for k in ("Cam2", "Galaxy", "Pixel"))
-    want = {"Cam2": 400, "Galaxy": (LAT_G + camui.SYNC_SCREEN_GRAB_S) * 1000, "Pixel": LAT_S * 1000}
-    assert all(abs(got[k] - want[k]) < 70 for k in want), (got, want)
+    # (las cámaras de mentira recogen la luz de todo su intervalo, 1/30 s: de media, medio más)
+    base = lates[L["Cam1"]] - 0.10 - 1 / 60.0
+    got = dict((k, (lates[L[k]] - base) * 1000) for k in ("Cam2", "Galaxy", "Pixel", "Lento"))
+    want = {"Cam2": 400, "Galaxy": (LAT_G + camui.SYNC_SCREEN_GRAB_S) * 1000, "Pixel": LAT_S * 1000, "Lento": 300}
+    assert all(abs(got[k] - want[k]) < 75 for k in want), (got, want)
     d = dict((k, int(app.cams[l].delay.get())) for k, l in L.items())
-    assert abs((d["Cam1"] - d["Galaxy"]) - (want["Galaxy"] - 100)) < 75, d
-    assert "calculado con los relojes" in fin["msg"] and "no se sabe cuánto tarda" in fin["msg"], fin
-    assert app._sync_dlg.devs_head == "Medidas 4 de 4", app._sync_dlg.devs_head
+    assert abs((d["Cam1"] - d["Galaxy"]) - (want["Galaxy"] - 117)) < 80, d
+    assert fin["msg"].count("calculado con los relojes") == 2 and "no se sabe cuánto tarda" in fin["msg"], fin
+    assert app._sync_dlg.devs_head == "Medidas 5 de 5", app._sync_dlg.devs_head
     assert all(x.painter is None for x in app.hub.sources.values())
     pump(lambda: False, 1.5)
     src = next(x for x in app.hub.sources.values() if x.label == L["Galaxy"])

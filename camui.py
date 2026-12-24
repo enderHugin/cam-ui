@@ -115,7 +115,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.24"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 74                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 75                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -8152,13 +8152,16 @@ def sync_video_lag(times, cells, lo, hi, code=None, bit=SYNC_BIT_S, info=None, q
 
 
 def analyze_sync(path, tiles, W, H, labels, has_audio=True, ffmpeg=None, nbits=None, live=None,
-                 xaudio=None):
+                 xaudio=None, expect=None, since=None, blind=None):
     """Mide una grabación de prueba con la claqueta: {"audio": (hora, segundos oídos, desacuerdo)
     o None, "cams": {etiqueta: (hora, segundos vistos, desacuerdo) o None}}. nbits: los trozos
     del código que llegó a dar el móvil (si terminó antes). live: {etiqueta: hora (del PC) a la
     que empezaba la claqueta en esa cámara} de las que salieron ✓ en directo (SyncLive.lags).
     xaudio: los nombres de las pistas de sonido aparte (las de los móviles, pack 61), en su orden:
-    cada una se mide igual que el sonido principal, en res["xaudio"][nombre]."""
+    cada una se mide igual que el sonido principal, en res["xaudio"][nombre].
+    expect (pack 75): {pantalla compartida: hora (del PC) a la que tendría que empezar en ella, más o
+    menos}. A muy pocos fps el código puede «reconocerse» segundos más allá: fuera de ahí no vale. since:
+    {pantalla: hora (del PC) desde la que se pinta la claqueta en ella}: lo de antes no cuenta."""
     code = SYNC_CODE[:max(10, min(SYNC_MAX_BITS, int(nbits or SYNC_MAX_BITS)))]
     res = {"audio": None, "cams": {}, "info": {}}
     t_a = time.time()
@@ -8186,10 +8189,14 @@ def analyze_sync(path, tiles, W, H, labels, has_audio=True, ffmpeg=None, nbits=N
              len(series), len(code), time.time() - t_a)
     a = res["audio"][0] if res["audio"] else None
 
-    def measure(i, lab, lo, hi, **kw):
+    def measure(i, lab, lo, hi, frm=None, **kw):
         inf = res["info"][lab] = {}
         try:
-            r = sync_video_lag(times, series[i], lo, hi, code, info=inf, **kw)
+            tt, ss = times, series[i]
+            if frm is not None:
+                k = int(np.searchsorted(tt, frm))
+                tt, ss = tt[k:], ss[k:]
+            r = None if lab in (blind or ()) else sync_video_lag(tt, ss, lo, hi, code, info=inf, **kw)
         except Exception as e:
             log.error("sincronizar: falló la medida de «%s»: %r", lab, e)
             return None
@@ -8221,7 +8228,33 @@ def analyze_sync(path, tiles, W, H, labels, has_audio=True, ffmpeg=None, nbits=N
     # ajustar. La hora de la grabación es la del PC menos lo mismo para todas: se saca de las
     # que salieron en las dos.
     live = dict((l, v) for l, v in (live or {}).items() if v is not None and l in res["cams"])
-    offs = [res["cams"][l][0] - v for l, v in live.items() if res["cams"][l]]
+    offs = [res["cams"][l][0] - v for l, v in live.items() if res["cams"][l] and l not in (expect or {})] or \
+        [res["cams"][l][0] - v for l, v in live.items() if res["cams"][l]]
+    for i, lab in enumerate(labels):
+        if lab not in (expect or {}) or i >= len(series) or not offs:
+            continue
+        e = expect[lab]
+        if e is None:              # el parpadeo de verdad, en su pantalla: donde se vio en directo
+            v, r = live.get(lab), res["cams"][lab]
+            if r is not None and (v is None or abs(r[0] - v - float(np.median(offs))) > 0.3):
+                log.info("sincronizar: «%s»: %.2f s no cuadra con lo visto en directo", lab, r[0])
+                res["cams"][lab] = None if v is None else measure(
+                    i, lab, v + float(np.median(offs)) - 0.25, v + float(np.median(offs)) + 0.25)
+            continue
+        # (la vista previa va algo por detrás de la hora del PC: por eso el margen es mayor hacia allí)
+        lo, hi = e + float(np.median(offs)) - 0.35, e + float(np.median(offs)) + 1.2
+        r, t_p = res["cams"][lab], (since or {}).get(lab)
+        if r is None or t_p is not None or not lo <= r[0] <= hi:
+            if r is not None and t_p is None:
+                log.info("sincronizar: «%s»: %.2f s no puede ser; se busca entre %.2f y %.2f", lab, r[0], lo, hi)
+            r = res["cams"][lab] = measure(i, lab, lo, hi, None if t_p is None else
+                                           t_p + float(np.median(offs)) + 1.0)
+            if r is None or not lo <= r[0] <= hi:
+                res["cams"][lab] = None
+                v = live.get(lab)
+                if v is not None and lo <= v + float(np.median(offs)) <= hi:   # vale lo visto en directo
+                    res["cams"][lab] = (v + float(np.median(offs)), float(SYNC_LIVE_SEEN_S), 0.03)
+                    log.info("sincronizar: «%s»: vale lo medido en directo", lab)
     if offs:
         off = float(np.median(offs))
         for i, lab in enumerate(labels):
@@ -8259,8 +8292,9 @@ class SyncPainter:
     lo que se vería si esa pantalla la hubiera tenido delante. De ahí en adelante se mide y se ajusta
     como una cámara más. (Se pinta a 30 por segundo aunque la pantalla esté quieta y no mande nada.)"""
 
-    def __init__(self, src, took, began):
+    def __init__(self, src, took, began, full=False):
         self.src, self.took, self.began = src, float(took), began
+        self.full = full               # toda la casilla (si en ella ya parpadea otra cosa)
         with src._lk:
             it = src._q[-1] if src._q else None
         self.last = it[1:] if it else None
@@ -8294,7 +8328,10 @@ class SyncPainter:
                 on = 0 <= k < SYNC_MAX_BITS and bool(SYNC_CODE[k])
                 buf = bytearray(data)
                 y = np.frombuffer(buf, np.uint8, w * h).reshape(h, w)
-                y[h * 3 // 8:h * 5 // 8, w * 3 // 8:w * 5 // 8] = 235 if on else 16
+                if self.full:
+                    y[:] = 235 if on else 16
+                else:
+                    y[h * 3 // 8:h * 5 // 8, w * 3 // 8:w * 5 // 8] = 235 if on else 16
                 data = buf
             if self.src.painter is self:
                 self.src.put(t, w, h, data, painted=True)
@@ -8313,11 +8350,16 @@ class SyncLive:
         # pantallas compartidas: no pueden ver la claqueta (salvo que la enseñe ese mismo móvil), así
         # que no se las espera; si no hay nada más que pantallas, sí
         self.screens = set(screens) if set(labels) - set(screens) else set()
+        self.skip = {}
+        self.blind = set()             # pantallas de otro aparato: ahí no puede salir (solo por azar)
         self.auto = set(auto)          # pantallas que se miden solas (ver SyncPainter)
         self.boxes = []
         for (x, y, w, h) in tiles:
+            # (2 puntos más adentro: al reducir la imagen, el borde se mezcla con la casilla de al lado, y
+            # una pantalla que parpadea entera «encendía» a su vecina)
+            x, y, w, h = x + 2 / sc, y + 2 / sc, w - 4 / sc, h - 4 / sc
             cell = max(3, int(w * sc) // across)
-            x0, y0 = int(x * sc), int(y * sc)
+            x0, y0 = int(math.ceil(x * sc)), int(math.ceil(y * sc))
             cw = max(1, min(int(w * sc) // cell, (pw - x0) // cell))
             ch = max(1, min(int(h * sc) // cell, (ph - y0) // cell))
             self.boxes.append((x0, y0, cw, ch, cell))
@@ -8341,6 +8383,8 @@ class SyncLive:
         with self.lock:
             self.frames += 1
             for i, r in enumerate(rows):
+                if ts < self.skip.get(self.labels[i] if i < len(self.labels) else None, 0.0):
+                    continue
                 d = self.buf[i]
                 d.append((ts, r))
                 while d and ts - d[0][0] > SYNC_LIVE_WINDOW_S:
@@ -8352,7 +8396,7 @@ class SyncLive:
             return False
         new = False
         for i, lab in enumerate(self.labels):
-            if lab in self.ok or i >= len(self.buf):
+            if lab in self.ok or lab in self.blind or i >= len(self.buf):
                 continue
             with self.lock:
                 items = list(self.buf[i])
@@ -8380,6 +8424,15 @@ class SyncLive:
     def missing(self):
         with self.lock:
             return [l for l in self.labels if l not in self.ok and l not in self.screens]
+
+    def restart(self, lab):
+        """Olvida lo visto hasta ahora en esa casilla (lo de dentro de 1 s en adelante es otra cosa)."""
+        with self.lock:
+            self.skip[lab] = time.time() + 1.0
+            self.buf[self.labels.index(lab)].clear()
+            self._last.pop(lab, None)
+            self.ok.pop(lab, None)
+            self.version += 1
 
     def to_show(self):
         """A las que hay que enseñarles el móvil: las que faltan y no se miden solas."""
@@ -11256,6 +11309,8 @@ class SyncDialog:
         ttk.Label(frm, justify="left", wraplength=330, text=(
             "1. Abre este código con un móvil (cualquiera: no hace falta que sea una de las "
             "cámaras). Sube su volumen y quita el modo silencio.\n\n"
+            "   ¿Compartes la pantalla de un móvil? Abre el código en ese mismo: así se ve el "
+            "parpadeo en su pantalla y se mide con más precisión.\n\n"
             "2. Toca «Empezar» en el móvil (o aquí, cuando ya esté abierto).\n\n"
             "3. Cuando empiece a parpadear y pitar (como un código de barras, unas diez veces por "
             "segundo), enséñaselo a cada cámara, 3 o 4 segundos a cada una, y que el micrófono "
@@ -18509,12 +18564,18 @@ class CamApp:
         """Al empezar a grabar la prueba: pone a pintar la claqueta en las pantallas que se puede, y
         apunta en s["auto"] las que se miden solas (y en s["painters"], para pararlas)."""
         b = self.phonecam.sync
-        s["auto"], s["painters"] = {}, []
+        s["blind"] = set()
+        s["auto"], s["painters"], s["own"], s["took"], s["since"] = {}, [], {}, {}, {}
         for lab in s["screens"]:
             src, took = self._sync_screen_src(lab)
             sid = getattr(src, "sid", None)
+            if took is not None:
+                s["took"][lab] = took
             if sid and b.ip and self.phonecam.session_ip(sid) == b.ip:
                 s["auto"][lab] = None       # la claqueta se enseña en ese mismo móvil: sale de verdad
+                if src is not None and took is not None:
+                    s["own"][lab] = (src, took)       # (si no sale: con los relojes, ver _sync_tick)
+                log.info("sincronizar: «%s» es la pantalla del móvil que enseña la claqueta", lab)
             elif src is not None and took is not None:
                 s["auto"][lab] = took
                 pt = SyncPainter(src, took, lambda run=s["run"]: b.began(run))
@@ -18522,6 +18583,9 @@ class CamApp:
                 pt.start()
                 log.info("sincronizar: «%s» es una pantalla: se mide sola (tarda %.0f ms)", lab, took * 1000)
             else:
+                ip = self.phonecam.session_ip(sid) if sid else None
+                if ip and ip != "airplay" and b.ip:
+                    s["blind"].add(lab)
                 log.info("sincronizar: «%s» es una pantalla y no dice lo que tarda: no se mide", lab)
 
     def _sync_devs(self):
@@ -18616,12 +18680,30 @@ class CamApp:
                 if not miss and not s.get("all_t"):
                     s["all_t"] = now
                     log.info("sincronizar: todas listas en directo")
-            if live is not None and live.auto and s.get("t_started") and now - s["t_started"] > 15:
+            if live is not None and s.get("own") and s.get("t_started") and now - s["t_started"] > 3.5:
+                # el parpadeo no se reconoce en su pantalla, o llega a tan pocas imágenes por segundo que
+                # cada una se queda puesta demasiado (se mediría de más): con los relojes
+                for lab, (src, took) in list(s["own"].items()):
+                    arr = [t for t in list(src._arr) if t > s["t_started"] + 0.5]
+                    gaps = np.diff(arr) if len(arr) > 5 else [9.0]
+                    slow = float(np.percentile(gaps, 20)) > 0.13
+                    if slow or now - s["t_started"] > 8:
+                        del s["own"][lab]
+                    if slow or (lab not in live.ok and now - s["t_started"] > 8):
+                        log.info("sincronizar: en «%s» no se reconoce el parpadeo: con los relojes "
+                                 "(tarda %.0f ms)", lab, took * 1000)
+                        s["auto"][lab] = took
+                        pt = SyncPainter(src, took, lambda run=s["run"]: b.began(run), full=True)
+                        s["painters"].append(pt)
+                        pt.start()
+                        s["since"][lab] = now
+                        live.restart(lab)
+            if live is not None and live.auto and s.get("t_started") and now - s["t_started"] > 20:
                 left = live.give_up_auto()
                 if left:
                     log.info("sincronizar: no sale la medida de %s: no se espera", left)
             if s.get("all_t") and not s.get("t_stop") and not s.get("t_done") and \
-                    now - s["all_t"] >= SYNC_LIVE_ALL_DONE_S:
+                    now - s["all_t"] >= SYNC_LIVE_ALL_DONE_S + (2.0 if s.get("since") else 0.0):
                 b.set("terminando")                    # todas vistas: se termina sola
                 s["t_stop"] = now
                 log.info("sincronizar: todas listas: se termina sola")
@@ -18712,6 +18794,7 @@ class CamApp:
                 live = s["live"] = SyncLive(s["labels"], m["tiles"], m["W"], m["pw"], m["ph"],
                                              screens=[l for l in s["screens"] if l not in s["auto"]],
                                              auto=s["auto"])
+                live.blind = set(s["blind"])
                 self.eng.frame_tap = live.tap
                 live.start()
                 s["live_v"] = -1
@@ -18752,6 +18835,10 @@ class CamApp:
                      len(live.ok), len(live.labels), live.frames)
         b = self.phonecam.sync
         b.set("error" if cancel else "analizando", cancel or "")
+        t0 = b.began(s["run"])
+        expect = {} if t0 is None else dict(
+            (l, None if s["auto"].get(l) is None else t0 + k + s["delays"].get(l, 0) / 1000.0)
+            for l, k in (s.get("took") or {}).items())
         self._set_status("Sincronizar: midiendo…" if not cancel else "Sincronizar: cancelado.")
 
         def work():
@@ -18762,6 +18849,8 @@ class CamApp:
                                 has_audio=s["has_audio"], ffmpeg=self.eng.ffmpeg,
                                 nbits=s.get("bits"),
                                 live=live.lags() if live is not None else None,
+                                expect=expect, since=s.get("since"),
+                                blind=s.get("blind"),
                                 xaudio=s.get("xorder"))
 
         def done(res):
