@@ -237,7 +237,8 @@ def phone_clapper(token, out):
         msgs = out["msgs"] = []
         devs = out["devs"] = []
         while time.time() < World.epoch + 80:                      # hasta que el PC pida parar
-            j = json.loads(req("GET", "/sync/state?t={0}".format(token))[1])
+            j = json.loads(req("GET", "/sync/state?t={0}&run={1}&pos={2:.1f}".format(
+                token, run, (time.time() - World.epoch) * 1000))[1])
             if j.get("msg") and (not msgs or msgs[-1] != j["msg"]):
                 msgs.append(j["msg"])
             if j.get("devs") and (not devs or devs[-1] != j["devs"]):

@@ -114,8 +114,8 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
-APP_VERSION = "2026.12.23"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 73                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_VERSION = "2026.12.24"            # ha de coincidir con el archivo VERSION del repositorio
+APP_PACK = 74                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -6060,7 +6060,10 @@ function finish(early) {
   say("Hecho. Midiendo en el PC\\u2026");
 }
 function poll() {
-  fetch("/sync/state?t=" + TOKEN + (unlocked && !emitting ? "&ready=1" : ""), {cache: "no-store"})
+  // por qué segundo de la claqueta va, visto y oído (para las pantallas compartidas: ver SyncPainter)
+  var pos = playing ? "&run=" + playing.run + "&pos=" +
+            ((heardAt(performance.now()) - playing.t0) * 1000).toFixed(1) : "";
+  fetch("/sync/state?t=" + TOKEN + (unlocked && !emitting ? "&ready=1" : "") + pos, {cache: "no-store"})
     .then(function (r) {
       if (r.status === 403) { closed = true; return null; }
       return r.json();
@@ -6128,6 +6131,31 @@ class SyncBeacon:
         self.seen_t = 0.0             # la última vez que preguntó la página
         self.ready_t = 0.0            # ... y dijo que está lista (sonido desbloqueado)
         self.devs = None              # cómo va cada aparato (ver CamApp._sync_devs)
+        self.ip = None                # desde dónde se enseña la claqueta
+        self._pos = (0, [])           # (prueba, [hora de este PC a la que empezó, según cada aviso])
+
+    def said_pos(self, run, pos, ip=None):
+        """La página cuenta por qué ms de la claqueta va ahora mismo."""
+        now = time.time()
+        with self._lk:
+            self.ip = ip or self.ip
+            try:
+                run, t0 = int(run), now - float(pos) / 1000.0
+            except (TypeError, ValueError):
+                return
+            if run != self.run or not now - 200 < t0 < now + 2:
+                return
+            if self._pos[0] != run:
+                self._pos = (run, [])
+            self._pos[1].append(t0)
+
+    def began(self, run):
+        """Hora (de este PC) a la que empezó la claqueta de esa prueba, o None si aún no se sabe (o la
+        página es antigua). La wifi solo puede retrasar un aviso: valen los que menos tardaron."""
+        with self._lk:
+            if self._pos[0] != run or len(self._pos[1]) < 3:
+                return None
+            return float(np.percentile(self._pos[1], 20))
 
     def open(self):
         with self._lk:
@@ -6543,6 +6571,9 @@ class PhoneCamHub:
             line = s.setdefault("st", _PhoneStats()).add(time.time(), len(data), stats, ua)
             if line:
                 log.info("cámara del móvil «%s»: %s", s["name"], line)
+            m = re.match(r"enc=(\d+);post=(\d+)", stats or "")
+            if m and int(m.group(1)) > 0:      # (0: una imagen repetida)
+                s.setdefault("took", deque(maxlen=60)).append(int(m.group(1)) + int(m.group(2)))
             if seq and seq <= s.get("seq", 0):
                 return True                    # llegó después de uno más nuevo: no se enseña
             if seq:
@@ -6558,6 +6589,13 @@ class PhoneCamHub:
             local_url = "http://127.0.0.1:{0}/phonecam/{1}.mjpg".format(self.local_port, sid)
             self._new_cam_q.append((announce, local_url))
         return True
+
+    def took(self, sid):
+        """Lo que tarda (s) una imagen de ese aparato desde que la toma hasta que está aquí, según él
+        mismo (hacerla y enviarla), o None si no lo dice."""
+        with self._lk:
+            a = list((self._sessions.get(sid) or {}).get("took") or ())
+        return float(np.median(a)) / 1000.0 if len(a) >= 3 else None
 
     def is_screen(self, sid):
         with self._lk:
@@ -7071,6 +7109,7 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
             if path == "/sync":
                 self._send(200, sync_page(b.token), "text/html; charset=utf-8", cache=False)
             else:
+                b.said_pos(params.get("run"), params.get("pos"), self.client_address[0])
                 body = json.dumps(b.snapshot(ready=params.get("ready") == "1")).encode("utf-8")
                 self._send(200, body, "application/json", cache=False)
             return
@@ -8207,6 +8246,60 @@ SYNC_LIVE_SEEN_S = 2         # ✓ en cuanto una cámara ha visto 2 s seguidos d
 SYNC_LIVE_ALL_DONE_S = 1.5   # todas con ✓: se termina sola al poco
 
 
+SYNC_SCREEN_GRAB_S = 0.03    # de que algo sale en una pantalla a que quien la copia tiene la imagen
+
+
+class SyncPainter:
+    """(pack 74) La claqueta, pintada por cam-ui sobre una pantalla compartida mientras se sincroniza.
+
+    Una pantalla no es una cámara: no puede ver el móvil que parpadea. Pero también llega tarde (hay que
+    copiarla, comprimirla y mandarla), y aquí no hace falta verlo para saber cuánto: el aparato dice lo
+    que tarda (PhoneCamHub.took) y la página de la claqueta, a qué hora empezó (SyncBeacon.began). Así
+    que en la imagen que llega a la hora t se pinta lo que la claqueta hacía en t - lo que tarda: justo
+    lo que se vería si esa pantalla la hubiera tenido delante. De ahí en adelante se mide y se ajusta
+    como una cámara más. (Se pinta a 30 por segundo aunque la pantalla esté quieta y no mande nada.)"""
+
+    def __init__(self, src, took, began):
+        self.src, self.took, self.began = src, float(took), began
+        with src._lk:
+            it = src._q[-1] if src._q else None
+        self.last = it[1:] if it else None
+        self._stop = threading.Event()
+
+    def start(self):
+        self.src.painter = self
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def stop(self):
+        self._stop.set()
+        self.src.painter = None
+
+    def _run(self):
+        n, t_start = 0, time.time()
+        while not self._stop.is_set() and not self.src.closed.is_set():
+            t = t_start + n / 30.0
+            if t > time.time():
+                if self._stop.wait(t - time.time()):
+                    return
+            elif time.time() - t > 0.2:
+                n = int((time.time() - t_start) * 30) + 1
+                continue
+            n += 1
+            last, t0 = self.last, self.began()
+            if last is None:
+                continue
+            w, h, data = last
+            if t0 is not None:
+                k = int((t - self.took - t0) // SYNC_BIT_S)
+                on = 0 <= k < SYNC_MAX_BITS and bool(SYNC_CODE[k])
+                buf = bytearray(data)
+                y = np.frombuffer(buf, np.uint8, w * h).reshape(h, w)
+                y[h * 3 // 8:h * 5 // 8, w * 3 // 8:w * 5 // 8] = 235 if on else 16
+                data = buf
+            if self.src.painter is self:
+                self.src.put(t, w, h, data, painted=True)
+
+
 class SyncLive:
     """«Sincronizar», en directo (pack 56): mientras se graba la prueba mira todas las imágenes de
     la vista previa (en el hilo que las lee: ver FFmpegEngine.frame_tap) y, cada segundo (en su
@@ -8214,12 +8307,13 @@ class SyncLive:
     está, y se sabe a cuál falta enseñarle el móvil sin repetir; con todas, se termina sola. Es
     solo para eso: la medida buena es la de después, con la grabación entera (analyze_sync)."""
 
-    def __init__(self, labels, tiles, W, pw, ph, across=60, screens=()):
+    def __init__(self, labels, tiles, W, pw, ph, across=60, screens=(), auto=()):
         sc = pw / float(W)
         self.labels = list(labels)
         # pantallas compartidas: no pueden ver la claqueta (salvo que la enseñe ese mismo móvil), así
         # que no se las espera; si no hay nada más que pantallas, sí
         self.screens = set(screens) if set(labels) - set(screens) else set()
+        self.auto = set(auto)          # pantallas que se miden solas (ver SyncPainter)
         self.boxes = []
         for (x, y, w, h) in tiles:
             cell = max(3, int(w * sc) // across)
@@ -8286,6 +8380,21 @@ class SyncLive:
     def missing(self):
         with self.lock:
             return [l for l in self.labels if l not in self.ok and l not in self.screens]
+
+    def to_show(self):
+        """A las que hay que enseñarles el móvil: las que faltan y no se miden solas."""
+        return [l for l in self.missing() if l not in self.auto]
+
+    def give_up_auto(self):
+        """Las que tenían que medirse solas y no salen: que no se las espere."""
+        with self.lock:
+            left = set(l for l in self.auto if l not in self.ok)
+            if left and set(self.labels) - self.screens - left:
+                self.screens |= left
+                self.auto -= left
+                self.version += 1
+                return sorted(left)
+        return []
 
     def counted(self):
         """Las que cuentan: todas menos las pantallas que no la hayan visto."""
@@ -8447,6 +8556,7 @@ class _HubSource:
         self.proc = None
         self._down_told = False
         self._dj = []                      # (nº de fotograma, llegada) de su racha regular: dejitter
+        self.painter = None                # mientras se sincroniza, si es una pantalla: SyncPainter
         self.th = threading.Thread(target=self._main, daemon=True)
 
     def start(self):
@@ -8514,8 +8624,12 @@ class _HubSource:
         b, a = np.polyfit(ks, ts, 1)
         return (a + t0, b) if 0.004 <= b <= 1.0 else None
 
-    def put(self, t, w, h, data):
+    def put(self, t, w, h, data, painted=False):
         now = time.time()
+        if self.painter is not None and not painted:
+            self.painter.last = (w, h, data)         # la pondrá él, con la claqueta encima
+            self._arr.append(now)
+            return
         with self._lk:
             q = self._q
             q.append((t, w, h, data))
@@ -8526,7 +8640,8 @@ class _HubSource:
                 q.popleft()
         self.size = (w, h)
         self.frames += 1
-        self._arr.append(now)
+        if not painted:
+            self._arr.append(now)
         if self.state != "live":
             if self.t_first is None:
                 self.t_first = now
@@ -15025,11 +15140,13 @@ class CamApp:
                 break
             ok = self._run_labels[i] in live.ok
             scr = not ok and self._run_labels[i] in live.screens
+            aut = not ok and self._run_labels[i] in live.auto
             size = int(max(12, min(40, th * sc * 0.16)))
             tid = v.create_text(ix + (tx + tw / 2.0) * sc, iy + ty * sc + 8, anchor="n",
-                                text="✓ lista" if ok else "pantalla: no hace falta" if scr else "falta",
+                                text="✓ lista" if ok else "pantalla: no hace falta" if scr else
+                                "se mide sola" if aut else "falta",
                                 tags=("ov", "syncmark"),
-                                fill="#3ddc84" if ok else "#c8ccd2" if scr else WARN,
+                                fill="#3ddc84" if ok else "#c8ccd2" if scr or aut else WARN,
                                 font=(UI_FONT, -size if ok else -max(11, size * 2 // 3), "bold"))
             bb = v.bbox(tid)
             if bb:
@@ -18335,10 +18452,12 @@ class CamApp:
                        "segundos a cada una, y luego «Terminar»…")
             else:
                 miss = live.missing()
+                show = live.to_show()
                 txt = "Grabando la prueba (no se guarda): listas {0} de {1} (✓ en el mosaico).".format(
                     len(live.counted()) - len(miss), len(live.counted()))
-                txt += (" Falta enseñar el móvil a: " + ", ".join("«{0}»".format(l) for l in miss) +
-                        "." if miss else " Todas: termina sola.")
+                txt += (" Falta enseñar el móvil a: " + ", ".join("«{0}»".format(l) for l in show) +
+                        "." if show else " Midiendo la pantalla compartida…" if miss else
+                        " Todas: termina sola.")
         elif st == "terminando":
             txt = "Terminando…"
         elif st == "analizando":
@@ -18368,6 +18487,42 @@ class CamApp:
         m = re.search(r"/phonecam/([^/]+)\.mjpg", spec)
         return _is_screen_spec(spec) or bool(m and self.phonecam.is_screen(m.group(1))) or \
             bool(re.match(r"\W*Pantalla de ", label))
+
+    def _sync_screen_src(self, label):
+        """(fuente del concentrador, lo que tarda en llegar (s)) de esa pantalla; lo segundo, None si no
+        se sabe (emisiones RTMP, AirPlay, apps de otros...)."""
+        if not self.eng.hub_on:
+            return None, None
+        d = self.vdev.get(label) or {}
+        spec = str(d.get("spec") or d.get("name") or "")
+        src = next((x for x in list(self.hub.sources.values())
+                    if x.label == label or x.spec == spec), None)
+        if src is None:
+            return None, None
+        if _is_screen_spec(spec):
+            return src, SYNC_SCREEN_GRAB_S
+        sid = getattr(src, "sid", None)
+        t = self.phonecam.took(sid) if sid else None
+        return src, None if t is None else t + SYNC_SCREEN_GRAB_S
+
+    def _sync_painters(self, s):
+        """Al empezar a grabar la prueba: pone a pintar la claqueta en las pantallas que se puede, y
+        apunta en s["auto"] las que se miden solas (y en s["painters"], para pararlas)."""
+        b = self.phonecam.sync
+        s["auto"], s["painters"] = {}, []
+        for lab in s["screens"]:
+            src, took = self._sync_screen_src(lab)
+            sid = getattr(src, "sid", None)
+            if sid and b.ip and self.phonecam.session_ip(sid) == b.ip:
+                s["auto"][lab] = None       # la claqueta se enseña en ese mismo móvil: sale de verdad
+            elif src is not None and took is not None:
+                s["auto"][lab] = took
+                pt = SyncPainter(src, took, lambda run=s["run"]: b.began(run))
+                s["painters"].append(pt)
+                pt.start()
+                log.info("sincronizar: «%s» es una pantalla: se mide sola (tarda %.0f ms)", lab, took * 1000)
+            else:
+                log.info("sincronizar: «%s» es una pantalla y no dice lo que tarda: no se mide", lab)
 
     def _sync_devs(self):
         """El mapa de aparatos de «Sincronizar», para su ventana (SyncDialog.set_devices) y para
@@ -18400,7 +18555,8 @@ class CamApp:
                 out["sound_now"] = int(round(_geti(self.v_avoff) - base))   # con el «Ajuste A/V»
             return out
         labels = list(s["labels"]) if s else list(getattr(self, "_run_labels", None) or [])
-        labels = [l for l in labels if not self._is_screen_tile(l)] or labels
+        labels = [l for l in labels if not self._is_screen_tile(l) or
+                  self._sync_screen_src(l)[1] is not None] or labels
         return {"phase": "antes", "sound": None,
                 "rows": [{"n": l, "st": "falta", "ms": None} for l in labels]}
 
@@ -18456,10 +18612,14 @@ class CamApp:
                 if b.state == "grabando":
                     b.set("grabando", "Listas {0} de {1}.{2}".format(
                         len(live.counted()) - len(miss), len(live.counted()),
-                        " Faltan: " + ", ".join(miss) if miss else ""))
+                        " Faltan: " + ", ".join(live.to_show()) if live.to_show() else ""))
                 if not miss and not s.get("all_t"):
                     s["all_t"] = now
                     log.info("sincronizar: todas listas en directo")
+            if live is not None and live.auto and s.get("t_started") and now - s["t_started"] > 15:
+                left = live.give_up_auto()
+                if left:
+                    log.info("sincronizar: no sale la medida de %s: no se espera", left)
             if s.get("all_t") and not s.get("t_stop") and not s.get("t_done") and \
                     now - s["all_t"] >= SYNC_LIVE_ALL_DONE_S:
                 b.set("terminando")                    # todas vistas: se termina sola
@@ -18548,8 +18708,10 @@ class CamApp:
                 self._lock(True)
                 s.update(recording=True, t_rec=time.time(), tiles=list(m["tiles"]),
                          W=int(m["W"]), H=int(m["H"]))
+                self._sync_painters(s)
                 live = s["live"] = SyncLive(s["labels"], m["tiles"], m["W"], m["pw"], m["ph"],
-                                             screens=s["screens"])
+                                             screens=[l for l in s["screens"] if l not in s["auto"]],
+                                             auto=s["auto"])
                 self.eng.frame_tap = live.tap
                 live.start()
                 s["live_v"] = -1
@@ -18580,6 +18742,8 @@ class CamApp:
         self.previewing = False
         self._rec_parts, self._rec_canvas = [], None
         self.eng.frame_tap = None
+        for pt in s.get("painters") or ():
+            pt.stop()
         live = s.get("live")
         if live is not None:
             live.close()
@@ -18659,6 +18823,8 @@ class CamApp:
             lines.append("Las cámaras van ahora a la vez entre sí, pero el micrófono no oyó los "
                          "pitidos: el sonido sigue como estaba. (¿Hay micrófono elegido en "
                          "«Audio»? ¿Volumen del móvil?)")
+        auto = s.get("auto") or {}
+
         def seen(r):
             return "{0:.0f} s, ±{1:.0f} ms".format(r[1], max(1.0, r[2] * 1000))
         for lab in s["labels"]:
@@ -18669,11 +18835,13 @@ class CamApp:
                         abs(late[lab]), "más tarde" if late[lab] >= 0 else "antes")
                 else:
                     what = "medida"
-                lines.append("• «{0}»: {1} (vista {2}) → Retardo {3} ms".format(
-                    lab, what, seen(r), new[lab]))
+                lines.append("• «{0}»: {1} ({2}) → Retardo {3} ms".format(
+                    lab, what, "pantalla: calculado con los relojes, ±50 ms" if auto.get(lab) is not None
+                    else "vista " + seen(r), new[lab]))
             elif lab in screens:
-                lines.append("• «{0}»: es una pantalla, no una cámara: sin medir (sigue como estaba "
-                             "respecto al sonido: Retardo {1} ms)".format(lab, new[lab]))
+                lines.append("• «{0}»: es una pantalla y no se sabe cuánto tarda: sin medir (sigue "
+                             "como estaba respecto al sonido: Retardo {1} ms). Para medirla, enseña la "
+                             "claqueta desde ese mismo aparato.".format(lab, new[lab]))
             else:
                 lines.append("• «{0}»: no vio la claqueta (sigue como estaba respecto al "
                              "sonido: Retardo {1} ms)".format(lab, new[lab]))

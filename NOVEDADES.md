@@ -1,5 +1,13 @@
 # Novedades de cam-ui
 
+## pack 74 — 2026.12.24
+- **«Sincronizar» también pone a tiempo las pantallas compartidas.** No pueden ver la claqueta, pero también
+  llegan tarde. Ahora se miden solas, sin enseñarles nada: cam-ui sabe cuándo parpadea el móvil y cuánto
+  tarda en llegar cada imagen de la pantalla, y con eso las ajusta como a una cámara más (±50 ms). Vale para la
+  app de Android, la pantalla de otro PC desde el navegador y la de este PC.
+- Las que no dicen cuánto tardan (Larix, «Duplicar pantalla» del iPhone) se miden enseñando la claqueta
+  desde ese mismo aparato; si no, se quedan como estaban y se avisa.
+
 ## pack 73 — 2026.12.23
 - **App de Android 1.1** (hay que descargarla otra vez desde la página del móvil; se instala encima):
   - Más fotogramas por segundo por wifi: abría una conexión segura nueva para cada imagen; ahora las

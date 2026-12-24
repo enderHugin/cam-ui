@@ -62,6 +62,7 @@ const { chromium } = require('playwright');
                              null, {timeout: 90000});
   const out = await page.evaluate(() => ({
     flashes: window.__flash,
+    origin: performance.timeOrigin,
     msg: document.getElementById('msg').textContent,
     devsHead: (document.querySelector('#devs .h') || {}).textContent || null,
     devsRows: Array.prototype.map.call(document.querySelectorAll('#devs .r'),
@@ -154,6 +155,12 @@ try:
     assert max(abs(e) for e in err) <= 0.034, max(abs(e) for e in err)
     print("2) en la pantalla: {0} cambios blanco/negro, todos donde los del código (el peor, a "
           "{1:.0f} ms: un refresco de pantalla) OK".format(len(got), 1000 * max(abs(e) for e in err)))
+
+    began = b.began(b.run)                    # (pack 74) lo que el PC cree, para medir las pantallas
+    assert began is not None
+    e_ = (began - (res["origin"] / 1000.0 + t0)) * 1000
+    assert abs(e_) < 45, e_
+    print("2b) el PC sabe a qué hora empezó la claqueta en el móvil (se equivoca en {0:.0f} ms) OK".format(e_))
 
     assert "Prueba hecha" in res["msg"] and res["button"] == "Otra vez", res
     print("3) al acabar, la página enseña lo que dice el PC y ofrece «Otra vez» OK")
