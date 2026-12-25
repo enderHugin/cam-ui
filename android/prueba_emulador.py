@@ -440,8 +440,13 @@ try:
           "nada OK")
 
     hub.forget_device(KEY)
-    assert tap("Compartir la pantalla"), texts()
-    assert tap("Conectar", secs=30), texts()
+    for _i in range(3):                          # (al dejar de compartir, la lista se recoloca: se puede fallar el toque)
+        time.sleep(2)
+        assert tap("Compartir la pantalla"), texts()
+        if tap("Conectar", secs=15):
+            break
+    else:
+        raise AssertionError(texts())
     assert until(lambda: hub.app_q, 20), "no pide permiso"
     p = hub.app_q.popleft()
     code = p["code"][:3] + " " + p["code"][3:]
