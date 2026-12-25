@@ -26,6 +26,7 @@ import io
 import os
 import html
 import re
+import socket
 import sys
 import time
 import tempfile
@@ -150,6 +151,32 @@ s2 = hub.screen_session(sid, "Pantalla de Android", "127.0.0.1")
 frame = lambda: Image.open(io.BytesIO(hub.latest(s2)[0])).convert("RGB")
 
 
+def wifi_watch():
+    """La wifi de algún emulador (el de Android 12) se queda muda a mitad de prueba: no abre ni una conexión más
+    con el PC, que contesta bien a los demás. Como haría cualquiera: apagarla y encenderla."""
+    bad = 0
+    while True:
+        time.sleep(6)
+        try:
+            with socket.create_connection(("127.0.0.1", 8555), 2):
+                pass
+        except OSError:
+            bad = 0                              # (es cam-ui el que está cerrado)
+            continue
+        try:
+            out = adb("shell", "toybox nc -w 4 10.0.2.2 8555 </dev/null >/dev/null 2>&1; echo r=$?")
+        except Exception:
+            continue
+        bad = bad + 1 if "r=1" in out else 0
+        if bad >= 2:
+            print("   (la wifi del emulador se ha quedado muda: se apaga y se enciende)", flush=True)
+            adb("shell", "svc", "wifi", "disable")
+            time.sleep(2)
+            adb("shell", "svc", "wifi", "enable")
+            time.sleep(12)
+            bad = 0
+
+
 def like(a, b):
     """Diferencia media (0-255) entre dos imágenes, a tamaño pequeño."""
     k = (90, 160)
@@ -194,6 +221,7 @@ def stop_share():
 
 
 try:
+    threading.Thread(target=wifi_watch, daemon=True).start()
     sdk = int(adb("shell", "getprop", "ro.build.version.sdk").strip())
     print("Android API", sdk)
     adb("uninstall", PKG)
@@ -290,7 +318,9 @@ try:
     adb("shell", "wm", "dismiss-keyguard")
     time.sleep(3)
     n = hub.latest(s2)[1]
-    if until(lambda: hub.latest(s2)[1] > n + 5, 15):
+    if until(lambda: hub.latest(s2)[1] > n + 5, 15) or (
+            "PantallaService" in adb("shell", "dumpsys", "activity", "services", PKG)      # (no se ha cortado)
+            and until(lambda: hub.latest(s2)[1] > n + 5, 60)):
         adb("shell", "am", "start", "-a", "android.settings.SETTINGS")
         time.sleep(5)
         assert like(shot("4e_adb"), frame()) < 15, like(shot("4e_adb"), frame())

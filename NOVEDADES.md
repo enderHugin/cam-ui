@@ -10,7 +10,7 @@
   - Si ya lo habías sincronizado, tus ajustes se conservan.
   - Queda lo que tarde cada cámara por dentro, unas centésimas: para eso sigue estando «Sincronizar».
 - **«Sincronizar» desde la app de Android, sin navegador ni código.** Se toca «Sincronizar» junto al PC, en él se
-  abre la ventana sola y el móvil ya es la claqueta: a pantalla completa, con el brillo al máximo y el volumen alto
+  abre la ventana sola y el móvil ya es la claqueta: con el brillo al máximo y el volumen alto
   (al salir, todo como estaba). También mientras comparte su pantalla.
 - **El mosaico ya no se corta cuando un móvil baja la calidad de su imagen.** Al empezar a compartir se recolocaba
   entero tres o cuatro veces seguidas; ahora solo si el móvil se gira.
