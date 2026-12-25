@@ -1,5 +1,18 @@
 # Novedades de cam-ui
 
+## pack 77 — 2026.12.25
+- **«Duplicar pantalla» del iPad y el iPhone, también en Windows.** Sin instalar nada en ellos, sin límite de
+  tiempo y sin marcas: Centro de control → Duplicar pantalla → «cam-ui (nombre del PC)», y aparece sola en la
+  lista y en el mosaico, con el sonido de lo que reproduzca. Se enciende en «Cámaras → Añadir → Pantalla de
+  un iPhone/iPad («Duplicar pantalla»)»; la primera vez descarga una pieza (UxPlay, libre, 12 MB). Si Windows
+  pregunta si «uxplay» puede usar la red, hay que decirle que sí.
+  - Si el PC cambia de wifi, se vuelve a anunciar solo.
+  - Si el PC no sale en el iPad, o no conecta, el botón «No sale o no conecta» de esa ventana pone la regla que
+    falta en el cortafuegos (Windows pide permiso).
+  - Mientras está encendido, cualquiera de tu wifi puede enviar su pantalla.
+- «Duplicar pantalla»: colores más fieles, y arreglado que con los UxPlay más nuevos (1.73) la pantalla se
+  quedara en «Iniciando…».
+
 ## pack 76 — 2026.12.25
 - **App de Android 1.2: busca ella los cam-ui de tu red** (hay que descargarla otra vez; se instala encima).
   Al abrirla sale la lista, con los que están encendidos ahora mismo y los conocidos que no responden.

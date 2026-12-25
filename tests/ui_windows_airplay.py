@@ -12,7 +12,7 @@ El iPhone es de mentira (_iphone_falso.py) pero UxPlay es el de verdad. En Linux
 6) si UxPlay se cierra solo, vuelve a arrancar; si cambia la red, se anuncia otra vez;
 7) si cam-ui trae otro UxPlay, se pone al día solo; y si no puede, sigue con el que había;
 8) se queda encendido para la próxima vez; al apagarlo se cierra él, limpio, y no queda nada en marcha;
-9) (solo en Windows) «No me sale en el iPad» deja la regla puesta en el cortafuegos."""
+9) (solo en Windows) «No sale o no conecta» deja la regla puesta en el cortafuegos."""
 import io
 import os
 import re
@@ -368,7 +368,7 @@ try:
                             "\"$($_.Action) $($_.Direction) $($_.Enabled) \" + ($_ | Get-NetFirewallAddressFilter)."
                             "RemoteAddress }"], capture_output=True, text=True).stdout
         assert re.search(r"Allow Inbound True LocalSubnet", o), o
-        print("9) «No me sale en el iPad» deja la regla puesta en el cortafuegos, solo para la red de casa OK")
+        print("9) «No sale o no conecta» deja la regla puesta en el cortafuegos, solo para la red de casa OK")
     assert pump(uxplays, 30)
     pump(lambda: False, 3)
     p = air._proc

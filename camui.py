@@ -117,7 +117,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.25"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 76                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 77                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -18394,7 +18394,7 @@ class CamApp:
         ttk.Button(btns, text="Cerrar", command=top.destroy).pack(side="right")
         act = ttk.Button(btns)
         act.pack(side="left")
-        fw = ttk.Button(btns, text="No me sale en el iPad")
+        fw = ttk.Button(btns, text="No sale o no conecta")
         st = os.path.join(os.path.dirname(APP_FILE), "duplicar-pantalla")
         info = dict(top=top, body=body, prog=prog, act=act, st=st, waiting=False, fw=fw)
         win = DEV_OS == "windows"
@@ -18473,7 +18473,7 @@ class CamApp:
 
         def firewall():
             if not messagebox.askyesno(
-                    "No me sale en el iPad",
+                    "No sale o no conecta",
                     "Comprueba primero que el iPad está en la misma wifi que este PC, y no en la de invitados.\n\n"
                     "Si es así, lo más normal es que lo pare el cortafuegos de Windows. ¿Le digo que deje a "
                     "«Duplicar pantalla» recibir de tu red? Windows te pedirá permiso.", parent=top):
@@ -18489,11 +18489,11 @@ class CamApp:
                 if ok:
                     self._airplay_set(False)
                     self._airplay_set(True)
-                    messagebox.showinfo("No me sale en el iPad", "Hecho. Espera unos segundos, cierra el Centro de "
+                    messagebox.showinfo("No sale o no conecta", "Hecho. Espera unos segundos, cierra el Centro de "
                                         "control del iPad y vuelve a abrirlo.", parent=top)
                     state()
                 else:
-                    messagebox.showwarning("No me sale en el iPad", "No se ha cambiado: {0}.".format(why), parent=top)
+                    messagebox.showwarning("No sale o no conecta", "No se ha cambiado: {0}.".format(why), parent=top)
             aside(uxplay_firewall, done)
 
         def turn_off():

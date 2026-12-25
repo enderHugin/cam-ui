@@ -123,7 +123,7 @@ class IPhone:
         c = _ctr(_sha(b"Pair-Verify-AES-Key", sec)[:16], _sha(b"Pair-Verify-AES-IV", sec)[:16])
         c.update(bytes(64))
         self.req("POST", "/pair-verify", b"\0\0\0\0" + c.update(ed.sign(xp + r[:32])))
-        self.req("POST", "/fp-setup", KEYMSG[:16])
+        self.req("POST", "/fp-setup", b"FPLY\3\1\1\0\0\0\0\4\2\0\1\xbb")     # (el de un iPhone; modo 1)
         self.req("POST", "/fp-setup", KEYMSG)
         self.key, self.iv = _sha(AESKEY, sec)[:16], os.urandom(16)
         self.url = "rtsp://{0}/1234".format(self.host)
