@@ -1,5 +1,19 @@
 # Novedades de cam-ui
 
+## pack 78 — 2026.12.25
+- **App de Android 1.3: se actualiza sola.** Hay que instalar esta a mano (la última vez); después mira ella un
+  par de veces al día si hay otra versión.
+  - Desde Android 12: con «Dar permiso para actualizarse sola» (una vez), se instala sin preguntar, y solo cuando
+    no estás usando la app ni compartiendo. Se puede apagar en la propia app.
+  - En Android 7 a 11 avisa, y Android pide confirmarlo.
+- **«↻ Refrescar» en la app**: además de preguntar a toda la red a la vez, mira los aparatos uno a uno. Encuentra
+  los PC a los que el router no deja contestar, y dice si un cam-ui es antiguo y hay que actualizarlo.
+- **«Añadir a mano»**: el nombre o la IP del PC, si no sale solo.
+- Dos PC con la carpeta de cam-ui copiada de uno a otro ya salen los dos en la app.
+- **La versión, a la vista en todas partes**: en el título de la ventana y en la barra de abajo de cam-ui, en el
+  icono de la bandeja, en las páginas del móvil y de «En la red», en la app (la suya y la de cada PC), en la web
+  y con `camui.py --version`.
+
 ## pack 77 — 2026.12.25
 - **«Duplicar pantalla» del iPad y el iPhone, también en Windows.** Sin instalar nada en ellos, sin límite de
   tiempo y sin marcas: Centro de control → Duplicar pantalla → «cam-ui (nombre del PC)», y aparece sola en la

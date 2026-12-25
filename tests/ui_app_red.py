@@ -21,7 +21,9 @@ import sys
 import json
 import time
 import shutil
+import ssl
 import socket
+import threading
 import faulthandler
 import hashlib
 import subprocess
@@ -95,6 +97,12 @@ public class R {
       while (r.equals("espera") && n-- > 0) { Thread.sleep(300); r = e.mirar(); }
       System.out.println("fin " + r);
       if (r.equals("si")) Files.write(Paths.get(a[1]), p.json().toString().getBytes("UTF-8"));
+    } else if (a[0].equals("mirar")) {
+      for (int i = 2; i < a.length; i++) {
+        Red.Pc p = Red.mirar(a[1], Integer.parseInt(a[i]), 1500);
+        System.out.println("mirar " + (p == null ? "nada" : p.id.isEmpty() ? "antiguo" : p.nombre + " " + p.id + " " + p.pack));
+      }
+      System.out.println("vecinos " + Red.vecinos().size() + " " + Red.mirar("8.8.8.8", 53, 1500));
     } else if (a[0].equals("hola")) {
       Red.Pc p = pc(a[1]);
       Red.saludar(p, a.length > 2 ? a[2] : null, 4000);
@@ -180,6 +188,37 @@ try:
     json.dump({k: info[k] for k in ("id", "nombre", "host", "puerto")}, open(PC, "w"))
     print("1) la app encuentra a cam-ui ({0}, puerto {1}) con «En la red» apagada; a uno de fuera no se le "
           "contesta OK".format(info["nombre"], info["puerto"]))
+
+    # (pack 78) «Refrescar»: uno a uno, por su dirección; un cam-ui de antes del 76, que no tiene /app/hello;
+    # algo que no es cam-ui; y nadie
+    class Old(camui._PhoneCamHandler):
+        def do_GET(self):
+            if self.path.startswith("/app/"):
+                self.send_error(404)
+                return
+            super().do_GET()
+
+    class Other(Old):
+        def do_GET(self):
+            self.send_error(404)
+    ports = [hub.port]
+    srvs = []
+    for cls in (Old, Other):
+        c_ = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        c_.load_cert_chain(camui.PHONECAM_CERT_FILE, camui.PHONECAM_KEY_FILE)
+        sv = camui._PhoneCamServer(("127.0.0.1", 0), cls)
+        sv.hub = hub
+        sv.socket = c_.wrap_socket(sv.socket, server_side=True, do_handshake_on_connect=False)
+        threading.Thread(target=sv.serve_forever, daemon=True).start()
+        srvs.append(sv)
+        ports.append(sv.server_port)
+    o = J("mirar", "127.0.0.1", *[str(x) for x in ports + [free_port()]]).end()
+    assert re.findall(r"^mirar (.*)$", o, re.M) == ["{0} {1} {2}".format(info["nombre"], hub.pc_id, camui.APP_PACK),
+                                                    "antiguo", "nada", "nada"], o
+    m = re.search(r"^vecinos (\d+) null$", o, re.M)
+    assert m and int(m.group(1)) % 253 == 0, o               # las de su red, menos la suya
+    [sv.shutdown() for sv in srvs]
+    print("1b) «Refrescar»: lo encuentra por su dirección; al antiguo lo reconoce; a lo que no es cam-ui, no OK")
 
     # 2)
     j = J("pareja", PC, "60")

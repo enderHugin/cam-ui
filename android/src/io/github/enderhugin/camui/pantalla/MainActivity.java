@@ -38,7 +38,7 @@ public class MainActivity extends Activity {
     private static Lista lista;
 
     private TextView texto, titulo;
-    private Button boton, nueva, permitir;
+    private Button boton, nueva, permitir, refrescar;
     private LinearLayout filas;
     private String pintado = "";
     private int dp;
@@ -85,6 +85,11 @@ public class MainActivity extends Activity {
         filas = new LinearLayout(this);
         filas.setOrientation(LinearLayout.VERTICAL);
         l.addView(filas, sitio(-1, 0));
+        LinearLayout bus = new LinearLayout(this);
+        refrescar = accion("↻ Refrescar", v -> { lista.refrescar(); pintar(); });
+        bus.addView(refrescar, new LinearLayout.LayoutParams(0, -2, 1));
+        bus.addView(accion("Añadir a mano", v -> aMano()), new LinearLayout.LayoutParams(0, -2, 1));
+        l.addView(bus, sitio(-1, 10));
         final SharedPreferences pr = getSharedPreferences("ajustes", MODE_PRIVATE);
         PantallaService.girar = pr.getBoolean("girar", true);
         CheckBox g = new CheckBox(this);
@@ -159,12 +164,14 @@ public class MainActivity extends Activity {
         try { app = Math.max(app, Integer.parseInt(enlace.getQueryParameter("v"))); } catch (Exception e) { }
         app = Math.max(app, Actualizar.hay);
         boolean falta = Build.VERSION.SDK_INT >= 31 && Actualizar.sola(this) && !Actualizar.permiso(this);
-        f.append(app).append(falta);
+        f.append(app).append(falta).append(lista.afondo);
         if (f.toString().equals(pintado)) return; // (si nada cambia no se toca: se podría estar pulsando un botón)
         pintado = f.toString();
         nueva.setVisibility(app > Actualizar.version(this) ? View.VISIBLE : View.GONE);
         permitir.setVisibility(falta ? View.VISIBLE : View.GONE);
         titulo.setText("Los cam-ui de tu red");
+        refrescar.setText(lista.afondo ? "Mirando tu red…" : "↻ Refrescar");
+        refrescar.setEnabled(!lista.afondo);
         filas.removeAllViews();
         for (Red.Pc p : pcs) filas.addView(fila(p, activo), sitio(-1, 12));
         if (pcs.isEmpty()) filas.addView(letras(lista.buscando() ? "Buscando…"
@@ -184,9 +191,13 @@ public class MainActivity extends Activity {
         fondo.setCornerRadius(12 * dp);
         c.setBackground(fondo);
         c.addView(letras(p.nombre, 18, CLARO));
-        c.addView(letras(si ? "● Encendido · pack " + p.pack + (p.conocido() ? "" : " · " + p.host)
+        c.addView(letras(si ? (p.id.isEmpty() ? "● Encendido" : "● Encendido · pack " + p.pack) + (p.conocido() ? "" : " · " + p.host)
             : lista.buscando() ? "○ Buscando…" : "○ No responde (cerrado, apagado o en otra red)", 14, si ? VERDE : GRIS), sitio(-1, 2));
         LinearLayout uno = new LinearLayout(this);
+        if (p.id.isEmpty()) {
+            c.addView(letras("Es un cam-ui antiguo, y esta app no se entiende con él. En ese PC: Ayuda → Buscar actualizaciones…", 14, CLARO), sitio(-1, 6));
+            return c;
+        }
         if (!p.conocido()) {
             uno.addView(accion("Conectar", v -> conectar(p)));
             c.addView(uno, sitio(-1, 6));
@@ -206,10 +217,29 @@ public class MainActivity extends Activity {
         }
         dos.addView(accion("Olvidar", v -> ventana = new AlertDialog.Builder(this).setTitle("¿Olvidar «" + p.nombre + "»?")
             .setMessage("Para volver a conectarte habrá que decir otra vez que sí en ese PC.")
-            .setPositiveButton("Olvidarlo", (d, w) -> { lista.olvidar(p.id); pintar(); }).setNegativeButton("Cancelar", null).show()),
+            .setPositiveButton("Olvidarlo", (d, w) -> { lista.olvidar(p); pintar(); }).setNegativeButton("Cancelar", null).show()),
             new LinearLayout.LayoutParams(si ? 0 : -2, -2, si ? 1 : 0));
         c.addView(dos, sitio(-1, 2));
         return c;
+    }
+
+    /** Por si no sale solo: el nombre o la IP del PC. */
+    private void aMano() {
+        final android.widget.EditText e = new android.widget.EditText(this);
+        e.setSingleLine(true);
+        e.setHint("mi-pc, o 192.168.1.30");
+        e.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        ventana = new AlertDialog.Builder(this).setTitle("Añadir un PC a mano")
+            .setMessage("El nombre del PC en la red, o su IP. cam-ui tiene que estar abierto en él.").setView(e)
+            .setPositiveButton("Buscar", (d, w) -> {
+                final String t = e.getText().toString();
+                decir("Buscando «" + t.trim() + "»…");
+                new Thread(() -> {
+                    final boolean si = lista.aMano(t);
+                    runOnUiThread(() -> { decir(si ? "" : "En «" + t.trim() + "» no contesta ningún cam-ui. Mira que esté abierto, que los dos estén en la misma red, "
+                        + "y que el cortafuegos de ese PC lo permita."); pintar(); });
+                }, "a mano").start();
+            }).setNegativeButton("Cancelar", null).show();
     }
 
     private interface Trabajo { void hacer() throws Exception; }
@@ -271,7 +301,7 @@ public class MainActivity extends Activity {
     }
 
     private void sinPermiso(Red.Pc p) {
-        lista.olvidar(p.id);
+        lista.olvidar(p);
         runOnUiThread(() -> { pintar(); decir("«" + p.nombre + "» ya no se acuerda de este móvil: toca «Conectar» para volver a entrar."); });
     }
 

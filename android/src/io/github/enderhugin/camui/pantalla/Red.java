@@ -30,12 +30,16 @@ public final class Red {
     /** El puerto UDP por el que se anuncian y se buscan los cam-ui (LAN_PORT en camui.py). */
     public static final int PUERTO = 8557;
 
+    /** El puerto de los móviles en cam-ui, mientras no se cambie en sus Ajustes (PHONECAM_PORT_DEFAULT). */
+    public static final int MOVILES = 8555;
+
     /** Un cam-ui. Lo de arriba se guarda en el móvil; lo de abajo es de ahora mismo. */
     public static final class Pc {
         public String id = "", nombre = "", host = "", ca = "", clave = "";
         public int puerto;
         public int pack, app, ver;      // versión de cam-ui, de la app que ofrece, y puerto de «En la red» (0: apagada)
         public long visto;              // cuándo contestó por última vez (0: aún no)
+        public boolean aMano;           // encontrado uno a uno: quizá no conteste a lo que va para todos
 
         public JSONObject json() throws JSONException {
             return new JSONObject().put("id", id).put("nombre", nombre).put("host", host).put("puerto", puerto)
@@ -122,7 +126,7 @@ public final class Red {
                 h.setRequestProperty("Content-Type", "application/json");
                 try (OutputStream o = h.getOutputStream()) { o.write(d); }
             }
-            if (h.getResponseCode() == 404) throw new IOException("ese cam-ui es antiguo: actualízalo");
+            if (h.getResponseCode() == 404) throw new Antiguo();
             if (h.getResponseCode() != 200) throw new IOException("cam-ui contesta " + h.getResponseCode());
             ByteArrayOutputStream r = new ByteArrayOutputStream();
             try (InputStream in = h.getInputStream()) {
@@ -144,6 +148,61 @@ public final class Red {
         p.id = id;
         if (huella != null || !p.ca.isEmpty()) p.ca = ca;
         p.poner(j, System.currentTimeMillis());
+    }
+
+    /** ¿Hay un cam-ui en esa dirección? null: no. Con id vacía: sí, pero antiguo (antes del pack 76), y con
+     *  él la app no se entiende. Sin huella ni CA: solo para enseñarlo (al emparejarse se comprueba). */
+    public static Pc mirar(String host, int puerto, int ms) {
+        try (java.net.Socket s = new java.net.Socket()) {
+            InetAddress a = InetAddress.getByName(host);
+            if (!Confianza.local(a)) return null;
+            s.connect(new java.net.InetSocketAddress(a, puerto), ms); // (primero, si hay algo: es lo rápido)
+            host = a.getHostAddress();
+        } catch (Exception e) { return null; }
+        Pc p = new Pc();
+        p.host = host; p.puerto = puerto;
+        try {
+            JSONObject j = pedir1(p.base(), "/app/hello", null, 4000, null, null, null);
+            p.id = j.optString("id");
+            if (j.optInt("camui") != 1 || !p.id.matches("[0-9a-f]{32}")) return null;
+            p.poner(j, 0);
+            return p;
+        } catch (Antiguo e) {
+            p.id = "";
+            try { return pagina(p.base() + "/add").contains("<title>cam-ui") ? p : null; } catch (Exception x) { return null; }
+        } catch (Exception e) { return null; }
+    }
+
+    private static final class Antiguo extends IOException { Antiguo() { super("ese cam-ui es antiguo: actualízalo"); } }
+
+    private static String pagina(String u) throws Exception {
+        HttpsURLConnection h = (HttpsURLConnection) new URL(u).openConnection();
+        h.setSSLSocketFactory(Confianza.fabrica(null, null, null));
+        h.setHostnameVerifier(Confianza.NOMBRE);
+        h.setConnectTimeout(4000);
+        h.setReadTimeout(4000);
+        try (InputStream in = h.getInputStream()) {
+            byte[] b = new byte[2048];
+            int k = 0;
+            for (int n; k < b.length && (n = in.read(b, k, b.length - k)) >= 0; ) k += n;
+            return new String(b, 0, k, "UTF-8");
+        } finally { h.disconnect(); }
+    }
+
+    /** Todas las direcciones de las redes de casa en las que está este móvil (como mucho 254 por red). */
+    public static LinkedHashSet<String> vecinos() {
+        LinkedHashSet<String> l = new LinkedHashSet<>();
+        try {
+            for (NetworkInterface n : Collections.list(NetworkInterface.getNetworkInterfaces())) {
+                if (!n.isUp() || n.isLoopback() || n.isPointToPoint()) continue;
+                for (InterfaceAddress i : n.getInterfaceAddresses()) {
+                    byte[] a = i.getAddress().getAddress();
+                    if (a.length != 4 || !i.getAddress().isSiteLocalAddress()) continue;
+                    for (int k = 1; k < 255; k++) if (k != (a[3] & 255)) l.add((a[0] & 255) + "." + (a[1] & 255) + "." + (a[2] & 255) + "." + k);
+                }
+            }
+        } catch (Exception e) { }
+        return l;
     }
 
     /** Pide a un cam-ui ya emparejado una conexión: {"sid", "fp"} para la pantalla, {"path"} para la

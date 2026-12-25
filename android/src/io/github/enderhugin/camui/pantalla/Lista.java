@@ -27,6 +27,7 @@ final class Lista {
     private final ArrayList<Red.Pc> todos = new ArrayList<>(); // protegida por «this»
     private volatile Thread hilo;
     private volatile long desde; // desde cuándo se busca
+    volatile boolean afondo;     // mirando uno a uno los aparatos de la red (refrescar)
 
     Lista(Context c) {
         pr = c.getSharedPreferences("pcs", Context.MODE_PRIVATE);
@@ -41,6 +42,13 @@ final class Lista {
     }
 
     synchronized List<Red.Pc> ver() { return new ArrayList<>(todos); }
+
+    /** El de esa id. (Dos PC con la carpeta de cam-ui copiada de uno a otro tienen la misma: por el nombre.) */
+    private Red.Pc de(Red.Pc n) {
+        for (Red.Pc p : todos) if (p.id.equals(n.id) && p.nombre.equals(n.nombre) && (!n.id.isEmpty() || p.host.equals(n.host))) return p;
+        Red.Pc p = n.id.isEmpty() ? null : de(n.id);
+        return p != null && !encendido(p) ? p : null; // (el mismo, con el nombre cambiado)
+    }
 
     synchronized Red.Pc de(String id) { for (Red.Pc p : todos) if (p.id.equals(id)) return p; return null; }
 
@@ -59,7 +67,7 @@ final class Lista {
 
     /** Este móvil ya tiene permiso en ese cam-ui: no se vuelve a preguntar. */
     synchronized void recordar(Red.Pc n) {
-        Red.Pc p = de(n.id);
+        Red.Pc p = de(n);
         if (p == null) todos.add(p = n);
         else { p.nombre = n.nombre; p.host = n.host; p.puerto = n.puerto; p.ca = n.ca; p.clave = n.clave; p.pack = n.pack; p.app = n.app; p.ver = n.ver; }
         p.visto = ahora();
@@ -67,16 +75,15 @@ final class Lista {
     }
 
     /** (del todo, o solo el permiso, si es el PC quien ya no se acuerda) */
-    synchronized void olvidar(String id) {
-        Red.Pc p = de(id);
-        if (p == null) return;
+    synchronized void olvidar(Red.Pc p) {
+        if (!todos.contains(p)) return;
         p.clave = p.ca = "";
         if (!encendido(p)) todos.remove(p);
         guardar();
     }
 
     private synchronized void oido(Red.Pc n) {
-        Red.Pc p = de(n.id);
+        Red.Pc p = de(n);
         if (p == null) { todos.add(n); return; }
         // un PC con cable y wifi contesta desde los dos sitios: nos quedamos con uno mientras valga
         boolean mover = !p.host.equals(n.host) || p.puerto != n.puerto;
@@ -99,6 +106,47 @@ final class Lista {
         hilo.start();
     }
 
+    /** «Refrescar»: además de preguntar a todos a la vez, uno a uno: hay routers que no dejan pasar lo que va
+     *  para todos, y los cam-ui de antes del pack 76 no contestan (pero están, y hay que decirlo). */
+    void refrescar() {
+        if (afondo) return;
+        afondo = true;
+        buscar(true);
+        new Thread(() -> {
+            try {
+                java.util.concurrent.ExecutorService e = java.util.concurrent.Executors.newFixedThreadPool(48);
+                LinkedHashSet<String> l = sitios();
+                l.addAll(Red.vecinos());
+                for (final String h : l) e.execute(() -> anotar(Red.mirar(h, Red.MOVILES, 1200)));
+                e.shutdown();
+                e.awaitTermination(25, java.util.concurrent.TimeUnit.SECONDS);
+                e.shutdownNow();
+            } catch (Exception x) { Log.i("camui", "refrescar: " + x); }
+            afondo = false;
+        }, "refrescar").start();
+    }
+
+    private void anotar(Red.Pc p) {
+        if (p == null) return;
+        p.visto = ahora() + (p.id.isEmpty() ? 60000 : 0); // (los antiguos no contestan más: que se queden un rato)
+        if (p.id.isEmpty()) p.nombre = "cam-ui en " + p.host;
+        p.aMano = true;
+        oido(p);
+    }
+
+    /** Escrito a mano: un nombre o una IP (con :puerto, si no es el de siempre). ¿Había un cam-ui? Usa la red. */
+    boolean aMano(String t) {
+        t = t.trim().replaceFirst("^https?://", "").replaceFirst("/.*", "");
+        int puerto = Red.MOVILES;
+        if (t.matches("[^:]+:\\d{1,5}")) { puerto = Integer.parseInt(t.substring(t.indexOf(':') + 1)); t = t.substring(0, t.indexOf(':')); }
+        if (t.isEmpty() || puerto > 65535) return false;
+        for (String h : t.contains(".") ? new String[] { t } : new String[] { t, t + ".local", t + ".lan", t + ".home" }) {
+            Red.Pc p = Red.mirar(h, puerto, 3000);
+            if (p != null) { anotar(p); return true; }
+        }
+        return false;
+    }
+
     private void bucle() {
         final Thread yo = Thread.currentThread();
         while (hilo == yo) {
@@ -111,7 +159,7 @@ final class Lista {
                         limpiar();
                         Red.preguntar(s, sitios(), Red.PUERTO);
                         // a los conocidos que no han contestado así, se les llama a su puerta
-                        for (final Red.Pc p : ver()) if (p.conocido() && ahora() - p.visto > CADA + 1000 && ahora() - desde > 1000) new Thread(() -> llamar(p)).start();
+                        for (final Red.Pc p : ver()) if ((p.conocido() || p.aMano) && !p.id.isEmpty() && ahora() - p.visto > CADA + 1000 && ahora() - desde > 1000) new Thread(() -> llamar(p)).start();
                     }
                     DatagramPacket d = new DatagramPacket(new byte[2048], 2048);
                     try { s.receive(d); } catch (SocketTimeoutException e) { continue; }
@@ -140,7 +188,7 @@ final class Lista {
     /** Dónde más preguntar: donde estaban la última vez, y el router (que es el PC, si la wifi la da él). */
     private LinkedHashSet<String> sitios() {
         LinkedHashSet<String> l = new LinkedHashSet<>();
-        for (Red.Pc p : ver()) l.add(p.host);
+        for (Red.Pc p : ver()) if (!p.host.isEmpty()) l.add(p.host);
         try {
             Network n = cm.getActiveNetwork();
             LinkProperties lp = n == null ? null : cm.getLinkProperties(n);

@@ -33,6 +33,7 @@ jobs:
           test -f _site/instalar-linux.sh
           test -f _site/cam-ui-instalar.desktop
           test -f _site/cam-ui-pantalla.apk
+          python3 -c "import json, hashlib; j = json.load(open('_site/cam-ui-pantalla.json')); d = open('_site/cam-ui-pantalla.apk', 'rb').read(); assert j['sha256'] == hashlib.sha256(d).hexdigest() and j['tam'] == len(d)"
           python3 -c "import re, hashlib; s = open('camui.py', encoding='utf-8').read(); d = open('_site/uxplay-windows.zip', 'rb').read(); assert re.search(r'UXPLAY_SHA = \"(\w+)\"', s).group(1) == hashlib.sha256(d).hexdigest() and int(re.search(r'UXPLAY_SIZE = (\d+)', s).group(1)) == len(d)"
           grep -q '^Exec=sh -c "(wget -qO- https://enderhugin.github.io/cam-ui/instalar-linux.sh' _site/cam-ui-instalar.desktop
           test -f _site/dl/pyi_update.py
