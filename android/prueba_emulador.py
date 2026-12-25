@@ -261,7 +261,7 @@ try:
     print("4b) pantalla en vertical y móvil tumbado (a un lado y al otro): llega derecha OK")
 
     w = adb("shell", "dumpsys", "wifi")
-    held = "cam-ui" in w.split("Locks held")[-1][:1500]
+    held = "WifiLock{cam-ui" in w                # (en «Locks held:»; también hay «Multicast Locks held:»)
     port = hub.port                              # se cierra cam-ui y se vuelve a abrir
     hub.stop()
     time.sleep(8)
@@ -279,8 +279,8 @@ try:
     assert hub.latest(s2)[1] == n, "sigue mandando"
     shot("5_parado")
     w = adb("shell", "dumpsys", "wifi")
-    print("   wifi despierta mientras se compartía:", held, "| ahora:", "cam-ui" in w.split("Locks held")[-1][:1500])
-    assert held
+    print("   wifi despierta mientras se compartía:", held, "| ahora:", "WifiLock{cam-ui" in w)
+    assert held and "WifiLock{cam-ui" not in w, [x for x in w.splitlines() if "ocks held" in x or "WifiLock{" in x]
     print("5) «Detener» deja de compartir OK")
 
     me = lan.app()["name"]
