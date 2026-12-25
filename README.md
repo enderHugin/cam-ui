@@ -55,8 +55,10 @@ cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para 
 ## Funciones principales
 - Sincronía de cámaras y audio con un reloj común; vúmetros L/R.
 - «⏱ Sincronizar»: un móvil cualquiera hace de claqueta (abre el código QR): da un código
-  como un código de barras en el tiempo, unos diez trozos por segundo blancos con pitido o
-  negros en silencio, que nunca se repite. Se le enseña a cada cámara 3 o 4 segundos, una detrás
+  como un código de barras en el tiempo, unos diez trozos por segundo blancos o negros, y un silbido
+  de nota en nota, los dos sin repetirse nunca. El sonido se conoce muestra a muestra y se busca en lo
+  grabado como quien resta una onda de la otra hasta que no queda nada (pack 81): centésimas de
+  milisegundo, con un segundo de escucha. Se le enseña a cada cámara 3 o 4 segundos, una detrás
   de otra (8 cámaras, sin problema); sobre cada una sale «✓ lista» en el mosaico en cuanto ya
   está, y con todas termina sola. En la ventana y en el móvil, cuántas faltan y un dibujo con
   lo que va cada una respecto a las demás y al sonido. cam-ui mide al milisegundo lo que tarda

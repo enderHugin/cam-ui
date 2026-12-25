@@ -142,17 +142,13 @@ def mic_server():
     def feed(conn):
         sr, n = 48000, 480                                         # 10 ms
         t_next = time.time()
-        pos = 0
         try:
             while not stop.is_set():
                 tt = t_next - A_LAT + np.arange(n) / float(sr)
                 x = 0.01 * rng.standard_normal(n)
-                for i in range(0, n, 24):                          # a trozos de 0,5 ms
-                    xx, on = World.at(tt[i])
-                    if on and any(a <= xx < b for a, b in HEAR):
-                        x[i:i + 24] += 0.3 * np.sin(2 * np.pi * camui.SYNC_TONE_HZ *
-                                                    (pos + i + np.arange(24)) / float(sr))
-                pos += n
+                xx = World.at(tt[0])[0]
+                if xx is not None and any(a <= xx < b for a, b in HEAR):
+                    x += 0.3 * camui.sync_sound(tt - World.epoch, World.nbits)
                 pcm = (np.clip(x, -1, 1) * 32000).astype("<i2")
                 conn.sendall(np.repeat(pcm, 2).tobytes())
                 t_next += n / float(sr)
@@ -380,7 +376,8 @@ try:
           ", ".join("{0:.1f}".format(marks[l] - CAMS[i][1] - SHOW[i][0]) for i, l in enumerate(labs)) +
           " s), «falta» en las demás; el móvil recibe «{0}»…; con las ocho, termina sola a los "
           "{1:.0f} s OK".format(out["msgs"][0], out["bits"] * BIT))
-    true_late = dict((l, (c[1] - A_LAT) * 1000) for l, c in zip(labs, CAMS))
+    # (lo que se ve va por detrás, además, la mitad de lo que cada imagen tarda en recoger su luz)
+    true_late = dict((l, (c[1] + 0.5 / c[2] - A_LAT) * 1000) for l, c in zip(labs, CAMS))
     slow = max(true_late.values())
     for l in labs:
         want = slow - true_late[l]

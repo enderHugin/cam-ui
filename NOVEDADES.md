@@ -1,5 +1,19 @@
 # Novedades de cam-ui
 
+## pack 81 — 2026.12.25
+- **«Sincronizar» mide mucho más fino.**
+  - **El sonido de la claqueta ya no es un pitido, sino un silbido que va de nota en nota y no se repite.**
+    cam-ui lo conoce entero y lo busca en lo grabado como quien suma la onda invertida hasta que se anula. En las
+    pruebas, con eco de habitación y alguien hablando, el pitido fallaba 5 a 20 ms y hacían falta 8 a 16 segundos;
+    esto falla centésimas de milisegundo y le basta con 1 segundo, aunque casi no se oiga.
+  - **Las cámaras lentas se quedaban por detrás.** Una webcam que da 10 imágenes por segundo deja cada una puesta
+    una décima, y eso no se contaba: aun «sincronizada», iba unos 65 ms por detrás de una de 30. Ahora se mide lo
+    que de verdad se ve en cada momento, y queda a unos 5 ms.
+  - **La marca «✓ lista» sale antes y sin sobresaltos**: 2,5 s de media y 4 como mucho; antes, a veces 9 o nunca.
+  - La pantalla del móvil que hace de claqueta a veces se quedaba sin medir: arreglado.
+  - Vuelve a sincronizar una vez para aprovecharlo.
+- cam-ui mira si hay versión nueva cada vez que se abre (antes, como mucho una vez por hora).
+
 ## pack 80 — 2026.12.25
 - **La cámara del móvil, dentro de la app de Android (1.5).** «Compartir la cámara», junto a cada PC: sin navegador.
   - **Sigue aunque cambies de app o apagues la pantalla del móvil.**

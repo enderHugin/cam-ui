@@ -117,7 +117,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.25"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 80                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 81                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -6003,8 +6003,30 @@ function unlock() {
     }
   } catch (e) {}
 }
+// (pack 81) lo que suena: un silbido que va de nota en nota sin parar y no se repite. Lo mismo, muestra a
+// muestra, que calcula cam-ui para buscarlo en lo grabado (sync_sound)
+var tuneBuf = null;
+function note(i) {
+  var k = 0, m = CODE.length, o;
+  for (var j = 0; j < 4; j++) { k = 2 * k + (CODE.charAt((7 * i + j) % m) === "1" ? 1 : 0); }
+  if (k === 15) { return 7040; }
+  o = Math.floor(k / 5);
+  return 880 * Math.pow(2, o + [0, 2, 4, 7, 9][k % 5] / 12);
+}
+function tune(rate) {
+  var n = CODE.length, buf = ctx.createBuffer(1, Math.ceil(n * BIT * rate) + 1, rate), d = buf.getChannelData(0);
+  var P2 = 2 * Math.PI, turns = 0, s = 0, f0 = note(0);
+  for (var i = 0; i < n; i++) {
+    var f1 = note(i + 1), a = i * BIT, end = Math.min(d.length, Math.ceil((i + 1) * BIT * rate)), c = (f1 - f0) / (2 * BIT);
+    for (; s < end; s++) { var u = s / rate - a; d[s] = Math.sin(P2 * ((turns + (f0 + c * u) * u) % 1)); }
+    turns = (turns + (f0 + f1) / 2 * BIT) % 1;
+    f0 = f1;
+  }
+  return buf;
+}
 go.onclick = function () {
   unlock();
+  if (!tuneBuf) { try { tuneBuf = tune(ctx.sampleRate); } catch (e) { tuneBuf = null; } }
   show(false);
   say("Preparando la grabación de prueba en el PC\\u2026");
   post("go", 0);
@@ -6055,11 +6077,16 @@ function countdown(run) {
 }
 function play(run) {
   var n = CODE.length, t0 = ctx.currentTime + 0.3, k, j;
-  var o = ctx.createOscillator(), g = ctx.createGain();
-  o.frequency.value = HZ;
+  var o = tuneBuf ? ctx.createBufferSource() : ctx.createOscillator(), g = ctx.createGain();
   g.gain.setValueAtTime(0, ctx.currentTime);
   o.connect(g); g.connect(ctx.destination);
-  for (k = 0; k < n; k++) {                     // un pitido por cada tramo de trozos encendidos
+  if (tuneBuf) {
+    o.buffer = tuneBuf;
+    g.gain.setValueAtTime(0.9, t0 - 0.02);
+  } else {                                      // (si este navegador no puede, el pitido de antes)
+    o.frequency.value = HZ;
+  }
+  for (k = 0; !tuneBuf && k < n; k++) {                     // un pitido por cada tramo de trozos encendidos
     if (CODE.charAt(k) === "1" && (k === 0 || CODE.charAt(k - 1) === "0")) {
       j = k;
       while (j < n && CODE.charAt(j) === "1") { j++; }
@@ -6071,7 +6098,7 @@ function play(run) {
     }
   }
   var end = t0 + n * BIT;
-  o.start(t0 - 0.05); o.stop(end + 0.05);
+  if (tuneBuf) { o.start(t0); } else { o.start(t0 - 0.05); o.stop(end + 0.05); }
   playing = {run: run, t0: t0, end: end, osc: o, gain: g, n: n, mute: false, ct: ctx.currentTime,
              moved: performance.now(), p0: performance.now() + (t0 - ctx.currentTime) * 1000, off: 0};
   post("started", run);
@@ -8184,7 +8211,7 @@ def concat_recordings(parts, dst, ffmpeg=None):
 # encadenado bastante más) y el micrófono casi nada: en la grabación, el sonido iba por delante de
 # la imagen, cada cámara por una cantidad distinta. Con «Sincronizar», un móvil cualquiera abre la
 # página /sync (servida por cam-ui) y hace de claqueta: un «código de barras» en el tiempo
-# (SYNC_CODE), diez trozos por segundo, cada uno blanco y con pitido o negro y en silencio, mientras
+# (SYNC_CODE), diez trozos por segundo, cada uno blanco o negro, y un sonido que no se repite, mientras
 # se enseña a cada cámara. cam-ui graba la prueba, busca el código en el sonido y en la casilla de
 # cada cámara, y con lo que llega tarde cada una ajusta su «Retardo ms» y el «Ajuste A/V» del
 # sonido -- todas a la vez que la más lenta.
@@ -8198,7 +8225,7 @@ SYNC_BIT_S = 0.0937          # cada trozo del código (~0,1 s: lo ve bien hasta 
                              # dicen la hora mucho más fino que un fotograma
 SYNC_CODE_BITS = 10          # código de un registro de 10 bits: 1023 trozos sin repetirse (102 s)
 SYNC_MAX_S = 90.0            # lo más que dura la claqueta (se termina antes con «Terminar»)
-SYNC_TONE_HZ = 2500          # el pitido: por encima de la voz y de casi todo el ruido de una sala
+SYNC_TONE_HZ = 2500          # el pitido de antes del pack 81 (ver sync_sound): por encima de la voz y de casi todo el ruido de una sala
 SYNC_COUNTDOWN_S = 3         # el móvil cuenta 3-2-1 antes de empezar
 SYNC_TAIL_S = 4.0            # al terminar se sigue grabando esto (lo que tarde la más lenta)
 SYNC_SEARCH = (-1.0, 4.0)    # (s) una cámara puede ir de 1 s antes a 4 s después del sonido
@@ -8229,6 +8256,124 @@ def sync_code(n=SYNC_CODE_BITS):
 
 SYNC_CODE = sync_code()
 SYNC_MAX_BITS = min(len(SYNC_CODE), int(round(SYNC_MAX_S / SYNC_BIT_S)))
+
+
+# (pack 81) Lo que suena mientras: antes, un pitido de un solo tono (2500 Hz) en los trozos blancos. En una
+# habitación el eco de un solo tono se mezcla con él y la medida bailaba 5, 10 o 20 ms; y hacían falta 8 a 16 s
+# de escucha. Ahora es un silbido que va de nota en nota sin parar (tres octavas), y no se repite: se conoce
+# muestra a muestra, así que se busca en lo grabado la posición en la que, restándolo, menos queda (la idea de
+# «sumar la onda invertida»; con las cuentas hechas, es donde más se parecen). Con medio segundo basta, se
+# encuentra por debajo de una conversación, y queda a centésimas de milisegundo.
+SYNC_NOTES = [880.0 * 2 ** (o + d / 12.0) for o in range(3) for d in (0, 2, 4, 7, 9)] + [7040.0]
+
+
+def _sync_tune(n):
+    """La nota (Hz) al principio de cada trozo, y la del final del último: las dice el propio código, de cuatro
+    en cuatro trozos (la página hace lo mismo: ver tune en _SYNC_HTML)."""
+    code = SYNC_CODE[:SYNC_MAX_BITS]
+    m = len(code)
+    return np.array([SYNC_NOTES[sum(code[(7 * i + j) % m] << (3 - j) for j in range(4))] for i in range(n + 1)])
+
+
+def sync_sound(t, nbits=None):
+    """Lo que suena en la claqueta (-1 a 1) a cada hora t (s desde el primer trozo): de una nota a la
+    siguiente, deslizándose, sin saltos."""
+    n = SYNC_MAX_BITS if nbits is None else int(nbits)
+    t = np.asarray(t, dtype=np.float64)
+    f = _sync_tune(n)
+    ph = np.concatenate([[0.0], np.cumsum((f[:-1] + f[1:]) / 2.0) * SYNC_BIT_S])     # vueltas dadas
+    k = np.clip((t / SYNC_BIT_S).astype(np.int64), 0, n - 1)
+    u = t - k * SYNC_BIT_S
+    y = np.sin(2 * np.pi * (ph[k] + f[k] * u + (f[k + 1] - f[k]) * u * u / (2 * SYNC_BIT_S)))
+    return np.where((t >= 0) & (t < n * SYNC_BIT_S), y, 0.0)
+
+
+def _sync_match(x, s, sr):
+    """Cuánto se parece x a la onda conocida s, para cada muestra en que empezaría: |correlación|, con el
+    ruido de cada frecuencia ya descontado (que una voz o un zumbido no manden)."""
+    n = 1 << int(math.ceil(math.log(len(x) + len(s), 2)))
+    X = np.fft.rfft(x, n)
+    f = np.fft.rfftfreq(n, 1.0 / sr)
+    w = max(3, int(round(60.0 * n / sr)) | 1)                  # (el ruido, de 60 en 60 Hz)
+    P = np.convolve(np.abs(X) ** 2, np.ones(w) / w, "same") if w < 400 else \
+        _moving_mean((np.abs(X) ** 2)[:, None], w)[:, 0]
+    C = X * np.conj(np.fft.rfft(s, n)) / np.sqrt(np.maximum(P, 1e-20))
+    C[(f < 800) | (f > min(7600.0, 0.47 * sr))] = 0
+    return np.abs(np.fft.irfft(C, n)[:len(x)])
+
+
+def sync_sound_lag(t0, x, sr, nbits=None, info=None):
+    """Dónde empieza el sonido de la claqueta (sync_sound) en lo grabado: (hora, segundos oídos,
+    desacuerdo en s entre trozos), o None (en info["why"], por qué). Vale que solo se oiga un rato."""
+    info = {} if info is None else info
+    if x is None or t0 is None or len(x) < sr:
+        info["why"] = "sin sonido"
+        return None
+    x = np.asarray(x, dtype=np.float64)
+    n = SYNC_MAX_BITS if nbits is None else int(nbits)
+    s = sync_sound(np.arange(int(n * SYNC_BIT_S * sr)) / float(sr), n)
+    # 1) a lo grande: en ratos de 4 s (con todo de golpe, si solo se oye un segundo, lo demás es ruido)
+    L4, near = 4 * sr, int(0.05 * sr)
+    best = (0.0, 0, 0)
+    c = _sync_match(x, s, sr)
+    cands = [(c, 0)]
+    if len(s) > 2 * L4:
+        cands += [(None, a) for a in range(0, len(s) - L4 // 2, L4)]
+    for c, a in cands:
+        if c is None:                                          # (solo si con todo de golpe no sale claro)
+            if best[0] > 2.0:
+                break
+            c = _sync_match(x, s[a:a + L4], sr)
+        j = int(np.argmax(c))
+        k = c[j]
+        far = max(float(c[:max(0, j - near)].max()) if j > near else 0.0,
+                  float(c[j + near:].max()) if j + near < len(c) else 0.0)
+        q = k / max(far, 1e-12)
+        if q > best[0]:
+            best = (q, j - a, a)
+    info["claridad"] = round(best[0], 1)
+    if best[0] < 1.4:
+        info["why"] = "no se oye la claqueta"
+        return None
+    L0 = best[1]
+    # 2) segundo a segundo: dónde cae en cada uno
+    M = int(0.02 * sr)
+    rows = []
+    for w0 in range(0, len(s) - sr // 2, sr // 2):
+        a = L0 + w0 - M
+        if a < 0 or a + sr + 2 * M > len(x):
+            continue
+        c = _sync_match(x[a:a + sr + 2 * M], s[w0:w0 + sr], sr)[:2 * M + 1]
+        rows.append(c / (float(np.median(c)) + 1e-12))
+    rows = [c for c in rows if c.max() > 9]                    # (el ruido solo no pasa de 7)
+    if not rows:
+        info["why"] = "oída muy poco rato"
+        return None
+    # 3) lo directo, no el eco: el primer pico de entre los altos, con todos los segundos juntos
+    total = np.sum(rows, axis=0)
+    j = int(np.argmax(total))
+    for i in range(max(1, j - int(0.012 * sr)), j):
+        if total[i] >= 0.6 * total[j] and total[i] >= total[i - 1] and total[i] >= total[i + 1]:
+            j = i
+            break
+    # se oye en los que caen ahí (los dos relojes no van clavados: hasta 3 ms de una punta a la otra)
+    m3 = max(2, int(0.003 * sr))
+    off = []
+    for c in rows:
+        lo = max(0, j - m3)
+        k = lo + int(np.argmax(c[lo:j + m3 + 1]))
+        if c[k] > 9 and c[k] > 0.5 * c.max():
+            off.append((_parabolic(c, k) - M) / sr)
+    if not off:
+        info["why"] = "oída muy poco rato"
+        return None
+    d = float(np.median(off))
+    spread = float(np.median(np.abs(np.asarray(off) - d)))
+    if len(off) < 4 and best[0] < 2.0:                         # medio segundo suelto puede parecerse a otro
+        info["why"] = "oída muy poco rato"
+        return None
+    info["oidos"], info["desacuerdo_ms"] = round(len(off) / 2.0, 1), round(spread * 1000, 3)
+    return t0 + L0 / float(sr) + d, max(0.5, len(off) / 2.0), spread
 
 
 def _sync_on_time(code, bit):
@@ -8378,6 +8523,10 @@ def sync_audio_lag(t0, x, sr, code=None, bit=SYNC_BIT_S, tone=SYNC_TONE_HZ, info
     por qué no, si no."""
     info = {} if info is None else info
     code = list(SYNC_CODE[:SYNC_MAX_BITS] if code is None else code)
+    r = sync_sound_lag(t0, x, sr, len(code), info=info)
+    if r is not None:
+        return r
+    # el pitido de antes (la página, si ese móvil no puede con el sonido nuevo)
     if x is None or t0 is None or len(x) < 2 * sr or not code:
         info["why"] = "sin sonido"
         return None
@@ -8391,7 +8540,7 @@ def sync_audio_lag(t0, x, sr, code=None, bit=SYNC_BIT_S, tone=SYNC_TONE_HZ, info
                               np.ones(3) / 3.0, "same"))
     lo_, hi_ = float(np.percentile(env, 20)), float(np.percentile(env, 99.5))
     if not hi_ > 1.5 * lo_ + 1e-12:
-        info["why"] = "no se oye el pitido (el sonido apenas sube a 2,5 kHz)"
+        info["why"] = "no se oye la claqueta"
         return None
     v = np.clip((env - lo_) / (hi_ - lo_), 0, 1.2)
     v = v - _moving_mean(v[:, None], 2000)[:, 0]
@@ -8510,6 +8659,33 @@ def sync_video_lag(times, cells, lo, hi, code=None, bit=SYNC_BIT_S, info=None, q
     g = (hp.max(axis=1) + hp.min(axis=1)).astype(np.float64)
     g -= _moving_mean(g[:, None], hw)[:, 0]
 
+    cam_dt = float(np.clip(np.median(win), dt, 0.15))
+    code_v, W_v = F, 1.4 * cam_dt
+
+    def seen_at(L0_, mask):
+        """(pack 81) La hora, cerca de L0_, contando lo que se ve en cada momento -- también las imágenes
+        repetidas y lo que dura la luz de cada una --: donde más se parecen lo visto y la claqueta. Antes
+        se contaba solo cuándo aparece cada imagen nueva, y una cámara de 10 por segundo, que la deja puesta
+        100 ms, se quedaba 65 ms por detrás de una de 30."""
+        m = mask & np.isfinite(g)
+        if m.sum() < 8:
+            return L0_
+        a_, b_ = np.nonzero(m)[0][[0, -1]]
+        a_, b_ = max(0, a_ - hw), min(N, b_ + hw + 1)
+        tt, mm, gg_ = times[a_:b_, None], m[a_:b_], g[a_:b_]
+
+        def sc_(Ls):
+            x_ = tt - np.asarray(Ls)[None, :]
+            p_ = (code_v(x_ + W_v / 2) - code_v(x_ - W_v / 2)) / W_v
+            p_ = (p_ - _moving_mean(p_, hw))[mm]
+            p_ = p_ - p_.mean(axis=0)
+            q_ = gg_[mm] - gg_[mm].mean()
+            return (q_ @ p_) / (np.sqrt((p_ * p_).sum(axis=0) * float(q_ @ q_)) + 1e-9)
+        step = 0.004 if quick else 0.001
+        grid = L0_ + np.arange(-0.03, 1.5 * cam_dt + 0.03, step)
+        sc = sc_(grid)
+        return float(grid[0] + step * _parabolic(sc, int(np.argmax(sc))))
+
     def preds(Ls):
         """lo que vería cada fotograma si la claqueta empezara a cada hora de Ls (fotogramas ×
         horas): cuánto de su intervalo de luz cae en trozos encendidos (0 a 1), sin lo lento."""
@@ -8607,13 +8783,16 @@ def sync_video_lag(times, cells, lo, hi, code=None, bit=SYNC_BIT_S, info=None, q
         info["why"] = ("vista muy poco rato ({0} s seguidos)".format(n) if n < SYNC_MIN_SEEN_S else
                        "se parece poco ({0:.2f})".format(rho))
         return None
-    if len(ev) > 1 and ev[1][0] > 0.75 * ev[0][0]:
+    # (el segundo, casi igual de bueno Y casi igual de parecido: uno visto más rato pero a medias, 0,66
+    # contra 0,96, no es una duda. Caso real de las pruebas: la pantalla del propio móvil sin medir)
+    if len(ev) > 1 and ev[1][0] > 0.75 * ev[0][0] and ev[1][1] > 0.8 * ev[0][1]:
         info["why"] = "dudoso: dos momentos del código encajan casi igual"
         return None
     seen = run
     rel = t_end - Lf
+    in_run = (rel >= run[0]) & (rel < run[-1] + 1)
     if quick:
-        return Lf, float(len(seen)), 0.0
+        return seen_at(Lf, in_run), float(len(seen)), 0.0
     # lo que discrepan entre sí trozos de 2 s de lo visto
     parts = []
     ss = set(seen)
@@ -8628,7 +8807,62 @@ def sync_video_lag(times, cells, lo, hi, code=None, bit=SYNC_BIT_S, info=None, q
     if spread > lim:
         info["why"] = "sus trozos no coinciden entre sí ({0:.0f} ms)".format(spread * 1000)
         return None
-    return Lf, float(len(seen)), spread
+    Lv = seen_at(Lf, in_run)
+    info["puesta_ms"] = round((Lv - Lf) * 1000)
+    return Lv, float(len(seen)), spread
+
+
+SYNC_LOOKS = ((1.5, 0.80), (2.0, 0.72), (2.5, 0.66), (3.0, 0.62))   # (s mirados, lo que se tiene que parecer)
+SYNC_LOOK_REST = 0.68        # ... y a cualquier otra hora, como mucho esto de lo que se parece a esa
+
+
+def sync_look(times, cells, lo, hi):
+    """(pack 81) En directo: ¿ha visto esta casilla la claqueta en los últimos segundos? (hora a la que
+    empieza en ella, segundos mirados, parecido), o None. Compara de una vez los últimos 1,5 a 3 s
+    con la claqueta empezando a cada hora posible; hace falta que se parezca mucho a una, y bastante
+    menos a cualquier otra. Antes se pedían dos segundos enteros seguidos, y según cómo cayeran, el ✓
+    tardaba de 3 a 9 s; así, 2,5 de media y 4 como mucho, sin más errores."""
+    N = len(times)
+    if N < 40 or cells.shape[0] != N:
+        return None
+    dt = float(times[-1] - times[0]) / (N - 1)
+    if not dt > 0:
+        return None
+    # la vista previa sale a ritmo fijo, pero llega a tirones (hasta 100 ms): las horas, en línea recta
+    k = np.arange(N)
+    b, a = np.polyfit(k, times - times[0], 1)
+    if np.std(times - times[0] - a - b * k) < 0.04:
+        times = times[0] + a + b * k
+    flat = cells.reshape(N, -1).astype(np.float32)
+    _te, win = _sync_source_frames(flat, times, dt)
+    W = 1.4 * float(np.clip(np.median(win), dt, 0.15))
+    hw = max(3, int(round(1.0 / dt)) | 1)
+    hp = flat - _moving_mean(flat, hw).astype(np.float32)
+    g = (hp.max(axis=1) + hp.min(axis=1)).astype(np.float64)
+    g -= _moving_mean(g[:, None], hw)[:, 0]
+    F = _sync_on_time(SYNC_CODE[:SYNC_MAX_BITS], SYNC_BIT_S)
+
+    def alike(m, Ls):
+        x = times[m][:, None] - Ls[None, :]
+        P = (F(x + W / 2) - F(x - W / 2)) / W
+        P = P - P.mean(axis=0)
+        q = g[m] - g[m].mean()
+        return (q @ P) / (np.sqrt((P * P).sum(axis=0) * float(q @ q)) + 1e-9)
+    Ls = np.arange(lo, hi, 0.01)
+    for secs, need in SYNC_LOOKS:
+        m = times > times[-1] - secs
+        if m.sum() < 0.6 * secs / dt or times[-1] - times[0] < 0.95 * secs:
+            continue
+        c = alike(m, Ls)
+        j = int(np.argmax(c))
+        rest = np.concatenate([c[:max(0, j - 12)], c[j + 13:]])
+        if c[j] < need or (len(rest) and rest.max() > SYNC_LOOK_REST * c[j]):
+            continue
+        L2 = Ls[j] + np.arange(-0.02, 0.0201, 0.002)
+        c2 = alike(m, L2)
+        k = int(np.argmax(c2))
+        return float(L2[0] + 0.002 * _parabolic(c2, k)), secs, float(c2[k])
+    return None
 
 
 def analyze_sync(path, tiles, W, H, labels, has_audio=True, ffmpeg=None, nbits=None, live=None,
@@ -8755,7 +8989,8 @@ def analyze_sync(path, tiles, W, H, labels, has_audio=True, ffmpeg=None, nbits=N
 
 
 SYNC_LIVE_WINDOW_S = 8.0     # en directo se mira lo de los últimos 8 s de cada casilla
-SYNC_LIVE_SEEN_S = 2         # ✓ en cuanto una cámara ha visto 2 s seguidos de claqueta
+SYNC_LIVE_SEEN_S = 2         # lo que habrá visto una que sale ✓ (ver sync_look)
+SYNC_LIVE_EVERY_S = 0.4      # cada cuánto se mira
 SYNC_LIVE_ALL_DONE_S = 1.5   # todas con ✓: se termina sola al poco
 
 
@@ -8819,7 +9054,7 @@ class SyncPainter:
 
 class SyncLive:
     """«Sincronizar», en directo (pack 56): mientras se graba la prueba mira todas las imágenes de
-    la vista previa (en el hilo que las lee: ver FFmpegEngine.frame_tap) y, cada segundo (en su
+    la vista previa (en el hilo que las lee: ver FFmpegEngine.frame_tap) y, cada poco (en su
     propio hilo), qué cámaras han visto ya bastante claqueta. Así sale ✓ sobre cada casilla que ya
     está, y se sabe a cuál falta enseñarle el móvil sin repetir; con todas, se termina sola. Es
     solo para eso: la medida buena es la de después, con la grabación entera (analyze_sync)."""
@@ -8880,24 +9115,24 @@ class SyncLive:
                 continue
             with self.lock:
                 items = list(self.buf[i])
-            if len(items) < 30:
+            items = [it for it in items if it[0] > items[-1][0] - 4.5]
+            if len(items) < 40:
                 continue
             times = np.array([t for t, _c in items], dtype=np.float64)
             cells = np.stack([c for _t, c in items])
             if float(np.abs(np.diff(cells[-60:].reshape(min(60, len(cells)), -1).astype(np.float32),
                                     axis=0)).max()) < 30:
                 continue                           # nada cambia de golpe: ahí no hay claqueta
-            r = sync_video_lag(times, cells, self.t0 - 0.5, self.t0 + 6.0, quick=True)
+            r = sync_look(times, cells, self.t0 - 0.5, self.t0 + 6.0)
             prev, self._last[lab] = self._last.get(lab), (r[0] if r is not None else None)
-            # lista si la ha visto bastante, y lo mismo que en la mirada anterior (un segundo
-            # antes): una casualidad no se repite en el mismo sitio del código
-            if r is not None and r[1] >= SYNC_LIVE_SEEN_S and prev is not None and \
-                    abs(prev - r[0]) < 0.07:
+            # lista si la ha visto, y lo mismo que en la mirada anterior: una casualidad no se repite
+            # en el mismo sitio del código
+            if r is not None and prev is not None and abs(prev - r[0]) < 0.05:
                 with self.lock:
                     self.ok[lab] = (time.time(), r[1], r[0])
                     self.version += 1
                 log.info("sincronizar: «%s» lista en directo, %.1f s después de empezar la "
-                         "claqueta (%.0f s vistos)", lab, time.time() - self.t0, r[1])
+                         "claqueta (%.1f s vistos, se parece %.2f)", lab, time.time() - self.t0, r[1], r[2])
                 new = True
         return new
 
@@ -8942,7 +9177,7 @@ class SyncLive:
 
     def start(self):
         def loop():
-            while not self._stop.wait(1.0):
+            while not self._stop.wait(SYNC_LIVE_EVERY_S):
                 try:
                     self.check()
                 except Exception as e:
@@ -11930,9 +12165,10 @@ class SyncDialog:
             "   ¿Compartes la pantalla de un móvil? Hazlo con ese mismo: así se ve el "
             "parpadeo en su pantalla y se mide con más precisión.\n\n"
             "2. Toca «Empezar» en el móvil (o aquí, cuando ya esté abierto).\n\n"
-            "3. Cuando empiece a parpadear y pitar (como un código de barras, unas diez veces por "
+            "3. Cuando empiece a parpadear y silbar (como un código de barras, unas diez veces por "
             "segundo), enséñaselo a cada cámara, 3 o 4 segundos a cada una, y que el micrófono "
-            "del PC lo oiga un rato.\n\n"
+            "del PC lo oiga un par de segundos. (Si alguien es sensible a las luces que parpadean, "
+            "mejor que no mire esa pantalla.)\n\n"
             "4. Sobre cada cámara del mosaico sale «✓ lista» en cuanto ya está, y «falta» en las "
             "que no; aquí debajo (y en el móvil), cuántas faltan y cuánto va cada una. Con todas, "
             "termina sola (o «Terminar», en el móvil o aquí). Dura como mucho {0} s.\n\n"
@@ -13741,7 +13977,7 @@ class CamApp:
             mod = _pyi_update_module()
             kw = dict(on_close=self.on_close, busy=lambda: bool(self.recording or self.busy),
                       startup_delay_ms=10 ** 9 if os.environ.get("CAMUI_OFFLINE") else 12000,
-                      watch_every_ms=SILENT_WATCH_INTERVAL_MS)
+                      watch_every_ms=SILENT_WATCH_INTERVAL_MS, min_interval=60)
             try:
                 ctl = mod.tk_install(self.root, _upd(), "cam-ui", notify=self._set_status, **kw)
             except TypeError:                               # actualizador anterior a py-installer 1.3
@@ -19313,7 +19549,7 @@ class CamApp:
         elif ready:
             txt = "Móvil listo: toca «Empezar» (aquí o en el móvil)."
         elif b.phone_seen():
-            txt = "Móvil conectado: toca «Empezar» en él (así puede pitar)."
+            txt = "Móvil conectado: toca «Empezar» en él (así puede sonar)."
         else:
             txt = "Esperando a que un móvil abra el código…"
         devs = self._sync_devs()
@@ -19718,8 +19954,8 @@ class CamApp:
                          "llegar.".format(slow) if late[slow] > 15 else
                          "Ya estaba sincronizado: apenas hacía falta cambiar nada.")
         else:
-            lines.append("Las cámaras van ahora a la vez entre sí, pero el micrófono no oyó los "
-                         "pitidos: el sonido sigue como estaba. (¿Hay micrófono elegido en "
+            lines.append("Las cámaras van ahora a la vez entre sí, pero el micrófono no oyó la "
+                         "claqueta: el sonido sigue como estaba. (¿Hay micrófono elegido en "
                          "«Audio»? ¿Volumen del móvil?)")
         auto = s.get("auto") or {}
 
@@ -19756,7 +19992,7 @@ class CamApp:
                 lines.append("• Sonido de «{0}» (oído {1}): {2:+d} ms respecto al principal".format(
                     nm, seen(r), xnew[nm]))
             else:
-                lines.append("• Sonido de «{0}»: no oyó los pitidos (sigue como estaba)".format(nm))
+                lines.append("• Sonido de «{0}»: no oyó la claqueta (sigue como estaba)".format(nm))
         if max(new.values()) > 400:
             lines.append("La vista previa irá unos {0} s por detrás: es lo que tarda en llegar "
                          "la más lenta.".format(("%.1f" % (max(new.values()) / 1000.0)).replace(".", ",")))

@@ -79,6 +79,9 @@ try:
 
     def spy(res, *a):
         lates.update((l, r_[0]) for l, r_ in res["cams"].items() if r_)
+        for l, r_ in res["cams"].items():        # (si alguna no sale, por qué: para el registro)
+            if not r_:
+                print("   («{0}» no salió: {1})".format(l, res["info"].get(l)))
         return real_corr(res, *a)
     camui.sync_corrections = spy
     out = run_sync(app.phonecam.sync.token)
