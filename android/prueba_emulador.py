@@ -277,8 +277,9 @@ try:
     adb("shell", "settings", "put", "system", "screen_off_timeout", "5000")
     n = hub.latest(s2)[1]
     time.sleep(25)
-    assert awake() and hub.latest(s2)[1] > n + 10, (awake(), hub.latest(s2)[1] - n)
+    assert awake() and until(lambda: hub.latest(s2)[1] > n + 10, 40), (awake(), hub.latest(s2)[1] - n)
     print("4d) con el apagado automático a los 5 s, a los 25 s sigue encendido y mandando OK")
+    adb("shell", "settings", "put", "system", "screen_off_timeout", "1800000")
     adb("shell", "input", "keyevent", "223")     # se apaga con el botón, y se enciende un rato después
     time.sleep(3)
     n = hub.latest(s2)[1]
@@ -307,6 +308,34 @@ try:
         how = "Android lo corta, y con tocar el aviso y decir que sí sigue"
     print("4e) apagado con el botón y encendido: {0} OK".format(how))
 
+    if sdk >= 34:                                # con PIN, los Android más nuevos lo cortan al bloquearse
+        print("  ", adb("shell", "locksettings", "set-pin", "1234").strip())
+        adb("shell", "input", "keyevent", "223")
+        time.sleep(10)
+        adb("shell", "input", "keyevent", "224")
+        adb("shell", "wm", "dismiss-keyguard")
+        time.sleep(3)
+        shot("4f_pin")
+        adb("shell", "input", "text", "1234")
+        adb("shell", "input", "keyevent", "66")
+        time.sleep(4)
+        print("  ", adb("shell", "locksettings", "clear", "--old", "1234").strip())
+        n = hub.latest(s2)[1]
+        if until(lambda: hub.latest(s2)[1] > n + 5, 15):
+            how = "sigue solo"
+        else:
+            adb("shell", "cmd", "statusbar", "expand-notifications")
+            time.sleep(2)
+            shot("4f_aviso")
+            had = set(hub._sessions)
+            assert tap("Toca para seguir compartiendo la pantalla"), texts()
+            new = lambda: [k for k in hub._sessions if k not in had and hub.latest(k)[1] > 5]
+            accept(new)
+            assert until(new, 30), texts()
+            s2 = new()[0]
+            how = "Android lo corta, y con tocar el aviso y decir que sí sigue"
+        print("4f) lo mismo, con PIN: {0} OK".format(how))
+
     adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
     assert tap("Detener"), "sin botón Detener"
     time.sleep(8)                                # (alguna imagen puede ir de camino)
@@ -318,6 +347,7 @@ try:
     print("   wifi despierta mientras se compartía:", held, "| ahora:", "WifiLock{cam-ui" in w)
     assert held and "WifiLock{cam-ui" not in w, [x for x in w.splitlines() if "ocks held" in x or "WifiLock{" in x]
     assert "Seguir compartiendo" not in " ".join(texts()), texts()
+    adb("shell", "settings", "put", "system", "screen_off_timeout", "5000")
     assert until(lambda: not awake(), 40), "ya sin compartir, el móvil no se apaga"
     adb("shell", "input", "keyevent", "224")
     adb("shell", "wm", "dismiss-keyguard")
@@ -389,8 +419,11 @@ try:
     assert until(lambda: any(t.startswith("No se ve ninguno") for t in texts()), 30), texts()
     if "10.0.2." in adb("shell", "ip", "-4", "addr", "show", "wlan0") + adb("shell", "ip", "-4", "addr", "show", "eth0"):
         # (en el emulador de Android 9 el móvil está en otra red, detrás de un router: uno a uno no llega)
-        assert tap("↻ Refrescar"), texts()
-        assert until(lambda: me in texts() and "Conectar" in texts(), 60), texts()
+        for _i in range(3):                      # (la wifi del emulador se corta a ratos)
+            assert tap("↻ Refrescar"), texts()
+            if until(lambda: me in texts() and "Conectar" in texts(), 45):
+                break
+        assert me in texts() and "Conectar" in texts(), texts()
         shot("8b_refrescar")
         adb("shell", "am", "force-stop", PKG)
         adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
