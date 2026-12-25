@@ -279,6 +279,7 @@ try:
     time.sleep(25)
     assert awake() and until(lambda: hub.latest(s2)[1] > n + 10, 40), (awake(), hub.latest(s2)[1] - n)
     print("4d) con el apagado automático a los 5 s, a los 25 s sigue encendido y mandando OK")
+    adb("shell", "settings", "put", "system", "screen_off_timeout", "1800000")
     adb("shell", "input", "keyevent", "223")     # se apaga con el botón, y se enciende un rato después
     time.sleep(3)
     n = hub.latest(s2)[1]
@@ -346,6 +347,7 @@ try:
     print("   wifi despierta mientras se compartía:", held, "| ahora:", "WifiLock{cam-ui" in w)
     assert held and "WifiLock{cam-ui" not in w, [x for x in w.splitlines() if "ocks held" in x or "WifiLock{" in x]
     assert "Seguir compartiendo" not in " ".join(texts()), texts()
+    adb("shell", "settings", "put", "system", "screen_off_timeout", "5000")
     assert until(lambda: not awake(), 40), "ya sin compartir, el móvil no se apaga"
     adb("shell", "input", "keyevent", "224")
     adb("shell", "wm", "dismiss-keyguard")
