@@ -111,6 +111,9 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    /** Arriba, hasta que haya otra cosa que decir. */
+    private void decir(String t) { if (!PantallaService.activo) PantallaService.aviso = t; }
+
     private void aviso(String t) { Toast.makeText(this, t, Toast.LENGTH_LONG).show(); }
 
     private void web(String u) {
@@ -199,7 +202,7 @@ public class MainActivity extends Activity {
             catch (Exception e) {
                 String m = e.getMessage();
                 boolean red = e instanceof java.net.SocketException || e instanceof java.net.SocketTimeoutException || e instanceof javax.net.ssl.SSLException;
-                runOnUiThread(() -> { cerrar(); aviso(red || m == null ? "Ese cam-ui no contesta ahora mismo." : m); });
+                runOnUiThread(() -> { cerrar(); decir(red || m == null ? "Ese cam-ui no contesta ahora mismo. Prueba otra vez." : m); });
             } finally { pidiendo = false; }
         }, "pedir").start();
     }
@@ -211,6 +214,7 @@ public class MainActivity extends Activity {
 
     /** La primera vez: el mismo código en los dos, y en el PC se dice que sí. */
     private void conectar(final Red.Pc p) {
+        if (!pidiendo) decir("Llamando a «" + p.nombre + "»…");
         aparte(() -> {
             final Red.Pc q = new Red.Pc(); // (la búsqueda sigue: que no cambie a medias)
             q.id = p.id; q.nombre = p.nombre; q.host = p.host; q.puerto = p.puerto;
@@ -219,6 +223,7 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 if (isFinishing()) { fuera[0] = true; return; }
                 cerrar();
+                decir("");
                 TextView t = letras(e.codigo.substring(0, 3) + " " + e.codigo.substring(3), 40, 0);
                 t.setGravity(Gravity.CENTER);
                 t.setPadding(0, 16 * dp, 0, 8 * dp);
@@ -237,7 +242,7 @@ public class MainActivity extends Activity {
             if ("si".equals(fin)) lista.recordar(q);
             runOnUiThread(() -> {
                 cerrar();
-                aviso("si".equals(fin) ? "Conectado con «" + q.nombre + "». Ya no hará falta repetirlo."
+                decir("si".equals(fin) ? "Conectado con «" + q.nombre + "». Ya no hará falta repetirlo."
                     : "no".equals(fin) ? "En ese PC han dicho que no." : "No ha contestado nadie en ese PC. Prueba otra vez.");
                 pintar();
             });
@@ -246,10 +251,11 @@ public class MainActivity extends Activity {
 
     private void sinPermiso(Red.Pc p) {
         lista.olvidar(p.id);
-        runOnUiThread(() -> { pintar(); aviso("«" + p.nombre + "» ya no se acuerda de este móvil: toca «Conectar» para volver a entrar."); });
+        runOnUiThread(() -> { pintar(); decir("«" + p.nombre + "» ya no se acuerda de este móvil: toca «Conectar» para volver a entrar."); });
     }
 
     private void compartir(final Red.Pc p) {
+        if (!pidiendo) decir("Conectando con «" + p.nombre + "»…");
         aparte(() -> {
             JSONObject r = Red.conexion(p, movil(), false);
             if (r == null) { sinPermiso(p); return; }
@@ -261,6 +267,7 @@ public class MainActivity extends Activity {
     }
 
     private void camara(final Red.Pc p) {
+        if (!pidiendo) decir("");
         aparte(() -> {
             JSONObject r = Red.conexion(p, movil(), true);
             if (r == null) { sinPermiso(p); return; }

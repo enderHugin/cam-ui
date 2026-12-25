@@ -10,6 +10,8 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.net.URL;
 import java.security.SecureRandom;
 import java.security.cert.X509Certificate;
@@ -90,8 +92,17 @@ public final class Red {
         } catch (Exception e) { return null; }
     }
 
-    /** Una petición a ese cam-ui. cuerpo null: GET. visto: ver Confianza. */
+    /** Una petición a ese cam-ui. cuerpo null: GET. visto: ver Confianza. Por wifi, una conexión puede
+     *  perderse sin más (el móvil acaba de despertar la radio): se intenta tres veces. */
     static JSONObject pedir(String base, String ruta, JSONObject cuerpo, int ms, String huella, String ca, X509Certificate[] visto)
+            throws Exception {
+        for (int k = 1; ; k++) {
+            try { return pedir1(base, ruta, cuerpo, ms, huella, ca, visto); }
+            catch (SocketTimeoutException | SocketException e) { if (k == 3) throw e; Thread.sleep(300); }
+        }
+    }
+
+    private static JSONObject pedir1(String base, String ruta, JSONObject cuerpo, int ms, String huella, String ca, X509Certificate[] visto)
             throws Exception {
         URL u = new URL(base + ruta);
         if (!Confianza.local(InetAddress.getByName(u.getHost()))) throw new IOException("no es de la red local");
@@ -139,7 +150,7 @@ public final class Red {
      *  página de la cámara. null: ya no se acuerda de este móvil. */
     public static JSONObject conexion(Pc p, String movil, boolean camara) throws Exception {
         JSONObject r = pedir(p.base(), "/app/session", new JSONObject().put("key", p.clave).put("label", movil)
-            .put("kind", camara ? "cam" : "screen"), 6000, null, p.ca, null);
+            .put("kind", camara ? "cam" : "screen"), 4000, null, p.ca, null);
         if (r.optBoolean("ok")) return r;
         if ("desconocido".equals(r.optString("error"))) return null;
         throw new IOException(r.optString("error", "cam-ui ha dicho que no"));
@@ -158,12 +169,12 @@ public final class Red {
             String a = Confianza.hex(na);
             X509Certificate[] visto = new X509Certificate[1];
             JSONObject r = pedir(p.base(), "/app/pair", new JSONObject().put("commit", Confianza.sha256(a.getBytes("US-ASCII")))
-                .put("label", movil), 6000, null, null, visto);
+                .put("label", movil), 4000, null, null, visto);
             if (!r.optBoolean("ok")) throw new IOException("ocupado".equals(r.optString("error"))
                 ? "En ese PC ya hay otro móvil pidiendo permiso." : "En ese PC han dicho que no. Espera un poco para volver a pedirlo.");
             huella = Confianza.huella(visto[0]);
             id = r.getString("id");
-            if (!pedir(p.base(), "/app/reveal", new JSONObject().put("id", id).put("na", a), 6000, huella, null, null).optBoolean("ok"))
+            if (!pedir(p.base(), "/app/reveal", new JSONObject().put("id", id).put("na", a), 4000, huella, null, null).optBoolean("ok"))
                 throw new IOException("No se pudo emparejar.");
             // lo mismo que hace el PC (PhoneCamHub.app_code)
             String h = Confianza.sha256((huella + a + r.getString("nb")).getBytes("US-ASCII"));
@@ -172,10 +183,10 @@ public final class Red {
 
         /** "espera", "no", "caducado", o "si": entonces p ya tiene su clave y su CA, y hay que guardarlo. */
         public String mirar() throws Exception {
-            JSONObject r = pedir(p.base(), "/app/state", new JSONObject().put("id", id), 6000, huella, null, null);
+            JSONObject r = pedir(p.base(), "/app/state", new JSONObject().put("id", id), 4000, huella, null, null);
             String e = r.optString("state");
             if ("si".equals(e)) {
-                saludar(p, huella, 6000);
+                saludar(p, huella, 4000);
                 p.clave = r.getString("key");
             }
             return e;

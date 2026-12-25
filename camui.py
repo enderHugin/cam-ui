@@ -6500,7 +6500,7 @@ class PhoneCamHub:
         https_srv, last_err, p = None, None, int(port)
         for _ in range(20):
             try:
-                https_srv = http.server.ThreadingHTTPServer(("0.0.0.0", p), _PhoneCamHandler)
+                https_srv = _PhoneCamServer(("0.0.0.0", p), _PhoneCamHandler)
                 break
             except OSError as e:
                 last_err = e
@@ -6509,7 +6509,7 @@ class PhoneCamHub:
             local_srv.shutdown()
             local_srv.server_close()
             raise last_err
-        https_srv.socket = ctx.wrap_socket(https_srv.socket, server_side=True)
+        https_srv.socket = ctx.wrap_socket(https_srv.socket, server_side=True, do_handshake_on_connect=False)
         https_srv.hub = self
         threading.Thread(target=https_srv.serve_forever, daemon=True).start()
         # servidor aparte, en HTTP normal (sin cifrar) y visible en la wifi: solo sirve la CA
@@ -6735,9 +6735,11 @@ class PhoneCamHub:
     def app_reveal(self, pid, na):
         with self._lk:
             p = self._app_pair
-            if not p or p["id"] != pid or p["state"] != "nuevo" or \
+            if not p or p["id"] != pid or p["state"] not in ("nuevo", "espera") or \
                     hashlib.sha256(na.encode("ascii", "replace")).hexdigest() != p["commit"]:
                 return False
+            if p["state"] == "espera":
+                return True                     # (lo repite: se perdió la respuesta)
             p["code"], p["state"] = self.app_code(self.cert_fp, na, p["nb"]), "espera"
         self.app_q.append(p)
         return True
@@ -7159,6 +7161,23 @@ class AirPlayReceiver:
             if n and self._sid is not None:
                 self.hub.feed_audio(self._sid, d, AIRPLAY_RATE, frame, now)
             frame += n
+
+
+class _PhoneCamServer(http.server.ThreadingHTTPServer):
+    """(pack 76) El saludo TLS, en el hilo de cada conexión y con límite de tiempo. Antes se hacía al
+    aceptarla: un solo móvil que se quedara a medias (sin wifi en ese momento) dejaba a todos los demás sin
+    poder entrar hasta reiniciar cam-ui."""
+
+    daemon_threads = True
+    request_queue_size = 64
+
+    def finish_request(self, request, client_address):
+        try:
+            request.settimeout(10.0)
+            request.do_handshake()
+        except (OSError, ValueError):
+            return                              # se fue, o no se fía del certificado: lo de siempre
+        super().finish_request(request, client_address)
 
 
 class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):

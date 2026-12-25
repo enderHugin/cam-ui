@@ -129,7 +129,7 @@ final class Lista {
         Red.Pc q = new Red.Pc();
         q.id = p.id; q.host = p.host; q.puerto = p.puerto; q.ca = p.ca;
         try {
-            Red.saludar(q, null, 2500);
+            Red.saludar(q, null, 2000);
             synchronized (this) {
                 if (!p.host.equals(q.host) || p.puerto != q.puerto) return;
                 p.nombre = q.nombre; p.pack = q.pack; p.app = q.app; p.ver = q.ver; p.visto = ahora();

@@ -12,6 +12,7 @@ Java. La app entera se prueba en emuladores, en GitHub (android/prueba_emulador.
    cam-ui en la misma dirección, no;
 5) olvidado en Ajustes: ya no entra. «No permitir»: tampoco, ni puede insistir enseguida;
 6) alguien en medio con su propio certificado: los códigos no coinciden; y sin saber el número no se avanza;
+   Una conexión que se queda a medias (un móvil sin wifi en ese momento) no deja fuera a los demás;
 7) si el móvil deja de esperar, la ventana se cierra sola;
 8) la página del móvil también le da el permiso a la app (k): entrar por ahí una vez vale."""
 import os
@@ -273,10 +274,17 @@ try:
     assert not hub.app_reveal(p["id"], "cd" * 16) and p["state"] == "nuevo" and not hub.app_q
     assert hub.app_pair("10.0.0.6", "0" * 64, "Y")[0] is not None        # (uno a medias no estorba)
     p, _w = hub.app_pair("10.0.0.5", hashlib.sha256(na.encode()).hexdigest(), "X")
-    assert hub.app_reveal(p["id"], na) and p["code"] == hub.app_code(hub.cert_fp, na, p["nb"])
+    assert hub.app_reveal(p["id"], na) and hub.app_reveal(p["id"], na) and len(hub.app_q) == 1
+    assert p["code"] == hub.app_code(hub.cert_fp, na, p["nb"])
     assert p["code"] != hub.app_code("0" * 64, na, p["nb"])
     assert hub.app_pair("10.0.0.6", "0" * 64, "Y") == (None, "ocupado")
     assert not hub.app_answer(dict(p, state="nuevo"), True) and not hub.list_devices()
+    half = [socket.create_connection(("127.0.0.1", hub.port)) for _k in range(8)]
+    time.sleep(0.2)
+    t0 = time.time()
+    urllib.request.urlopen("https://127.0.0.1:{0}/app/hello".format(hub.port), context=ctx, timeout=5).read()
+    assert time.time() - t0 < 2.0
+    [x.close() for x in half]
     print("6) sin el número de antes no se avanza; con otro certificado en medio, el código es otro OK")
     # 7)
     assert pump(OPEN, 5)

@@ -11,6 +11,8 @@
   - Un móvil que ya entró por la página (código QR) no tiene que hacer nada: al compartir desde ella, ese PC
     queda en la lista.
   - Lo que Android pregunta cada vez, «¿dejar ver la pantalla?», no se puede guardar: es cosa de Android.
+- **Un móvil que se quedaba sin wifi justo al conectar dejaba fuera a todos los demás** hasta reiniciar cam-ui
+  («Sin conexión»). Ya no: cada uno se atiende por separado.
 - Los móviles así conectados salen en Ajustes, con los demás, y ahí se les puede cambiar el nombre u olvidar.
 
 ## pack 75 — 2026.12.24
