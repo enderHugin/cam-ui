@@ -66,6 +66,9 @@ const { chromium } = require('playwright');
     if (fault === 'hora') {                    // una hora del sonido que no es
       AC.prototype.getOutputTimestamp = function () { return {contextTime: 5, performanceTime: 9e8}; };
     }
+    if (fault === 'error') {                   // ... o que ni se puede preguntar
+      AC.prototype.getOutputTimestamp = function () { throw new Error('no'); };
+    }
     if (fault === 'corte' || fault === 'mudo') {
       AC.prototype.getOutputTimestamp = undefined;       // (como en un iPhone: solo se sabe por currentTime)
       window.AudioContext = function (o) {
@@ -162,14 +165,43 @@ def broken(fault):
     return len(want_), best, res_["during"]
 
 
+def cut_short():
+    """En el PC se corta la prueba a los 3 s de empezar: (s que la página siguió parpadeando, lo que dice)."""
+    out, t_err = {}, None
+    url_ = "https://127.0.0.1:{0}/sync?t={1}".format(PORT, b.open())
+    th_ = threading.Thread(target=lambda: out.update(r=subprocess.run(
+        ["node", "-e", NODE_JS, url_], capture_output=True, text=True, timeout=150, cwd=HERE)), daemon=True)
+    th_.start()
+    t_stop = None
+    while th_.is_alive():
+        for kind, _run, t, _extra in b.take():
+            if kind == "go":
+                b.set("grabando", new_run=True)
+            elif kind == "started":
+                t_stop = time.time() + 3
+        if t_stop and time.time() > t_stop:
+            t_stop, t_err = None, time.time()
+            b.set("error", "Prueba hecha: se corto")
+        time.sleep(0.05)
+    r_ = json.loads([l for l in out["r"].stdout.splitlines() if l.startswith("RESULT ")][0][7:])
+    last = max(t for t, on in r_["flashes"]) + r_["origin"]
+    return last / 1000.0 - t_err, r_
+
+
 try:
     for fault, what, least in (("hora", "el navegador da mal la hora del sonido", 0.98),
+                               ("error", "el navegador no sabe decir la hora del sonido", 0.98),
                                ("corte", "el móvil corta el sonido a media claqueta", 0.9),
                                ("mudo", "el móvil no deja sonar desde el principio", 0.9)):
         n_, k_, said = broken(fault)
         assert k_ >= least * n_, (fault, n_, k_, said)
-        assert ("sin sonido" in said) == (fault != "hora"), (fault, said)
+        assert ("sin sonido" in said) == (fault in ("corte", "mudo")), (fault, said)
         print("0) {0}: sigue parpadeando ({1} de {2} cambios, a su hora) OK".format(what, k_, n_))
+    late, r_ = cut_short()
+    assert late < 1.5 and r_["button"] == "Otra vez" and "se corto" in r_["msg"], (late, r_)
+    time.sleep(1.0)
+    print("0) si la prueba se corta en el PC, el móvil también para (a los {0:.1f} s), lo dice y ofrece "
+          "«Otra vez» OK".format(max(0.0, late)))
     token = b.open()
     url = "https://127.0.0.1:{0}/sync?t={1}".format(PORT, token)
     out = {}

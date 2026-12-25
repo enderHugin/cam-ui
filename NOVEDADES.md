@@ -11,8 +11,14 @@
 - **«Añadir a mano»**: el nombre o la IP del PC, si no sale solo.
 - Dos PC con la carpeta de cam-ui copiada de uno a otro ya salen los dos en la app.
 - **La claqueta de «Sincronizar» a veces sonaba pero no parpadeaba.** El parpadeo va con el reloj del sonido, y hay
-  navegadores que lo dan mal, o móviles que cortan el sonido (una llamada). Ahora sigue parpadeando a su hora, y
+  navegadores que lo dan mal (el iPad, en Safari y en Chrome), o móviles que cortan el sonido (una llamada). Ahora sigue parpadeando a su hora, y
   si el móvil se ha quedado sin sonido, lo dice.
+- **«Sincronizar» se reiniciaba al llegar al último aparato: era el disco lleno.** cam-ui graba una prueba corta en
+  la carpeta temporal, y si no cabía lo tiraba todo diciendo que se había desconectado una cámara. Ahora:
+  - usa otra carpeta con sitio, y si no la hay lo dice antes de empezar, con el disco y lo que queda;
+  - si aun así se corta, se queda con lo que ya estaba medido, y dice por qué;
+  - el móvil que hace de claqueta deja de parpadear cuando el PC se para (seguía él solo).
+- Grabando, avisa cuando quedan menos de 500 MB en el disco; y si se llena, lo dice claro.
 - **La versión, a la vista en todas partes**: en el título de la ventana y en la barra de abajo de cam-ui, en el
   icono de la bandeja, en las páginas del móvil y de «En la red», en la app (la suya y la de cada PC), en la web
   y con `camui.py --version`.

@@ -325,12 +325,16 @@ try:
     real_app, lan.app = lan.app, lambda: None
     adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
     assert until(lambda: any(t.startswith("No se ve ninguno") for t in texts()), 30), texts()
-    assert tap("↻ Refrescar"), texts()
-    assert until(lambda: me in texts() and "Conectar" in texts(), 60), texts()
-    shot("8b_refrescar")
-    adb("shell", "am", "force-stop", PKG)
-    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
-    assert until(lambda: any(t.startswith("No se ve ninguno") for t in texts()), 30), texts()
+    if "10.0.2." in adb("shell", "ip", "-4", "addr", "show", "wlan0") + adb("shell", "ip", "-4", "addr", "show", "eth0"):
+        # (en el emulador de Android 9 el móvil está en otra red, detrás de un router: uno a uno no llega)
+        assert tap("↻ Refrescar"), texts()
+        assert until(lambda: me in texts() and "Conectar" in texts(), 60), texts()
+        shot("8b_refrescar")
+        adb("shell", "am", "force-stop", PKG)
+        adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+        assert until(lambda: any(t.startswith("No se ve ninguno") for t in texts()), 30), texts()
+    else:
+        print("   (este emulador no está en la red del PC: «Refrescar» no se prueba)")
     assert tap("Añadir a mano"), texts()
     time.sleep(1)
     adb("shell", "input", "text", "10.0.2.2:{0}".format(port))
@@ -424,4 +428,5 @@ finally:
     except Exception:
         pass
     with open(os.path.join(OUT, "logcat.txt"), "w") as f:
-        f.write(adb("logcat", "-d", "-t", "3000"))
+        f.write(adb("logcat", "-d", "-s", "camui:V", "camui-pantalla:V", "AndroidRuntime:E") + "\n=====\n" +
+                adb("logcat", "-d", "-t", "3000"))

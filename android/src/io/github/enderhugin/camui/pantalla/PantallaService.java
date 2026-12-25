@@ -129,6 +129,7 @@ public class PantallaService extends Service {
         // cam-ui tomaría los fotogramas nuevos por atrasados)
         seq = System.currentTimeMillis() / 20;
         tUltimo = 0;
+        tSin = SystemClock.elapsedRealtime();
         malos.set(0); buenos.set(0); enviando.set(0);
         msEnvio = msHacer = 0;
         mirarPostura();
@@ -190,6 +191,7 @@ public class PantallaService extends Service {
         ancho = w; alto = h;
         cruda = null;
         ultimo = null; // (la imagen de antes de girar ya no vale)
+        tSin = SystemClock.elapsedRealtime();
         ImageReader viejo = lector;
         lector = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 3);
         int dpi = getResources().getDisplayMetrics().densityDpi;
@@ -215,11 +217,28 @@ public class PantallaService extends Service {
         }
     };
 
+    private volatile long tSin; // desde cuándo se espera la primera imagen de esta superficie
+
+    /** Con la pantalla quieta, Android 14 a veces no da ni la primera imagen: se queda esperando a que algo se
+     *  mueva. Al quitarle la superficie y volver a dársela, la pinta entera. */
+    private void empujar(long t) {
+        if (cruda != null || t - tSin < 1200) return;
+        tSin = t;
+        Log.i(T, "sin imagen todavía: se vuelve a pedir");
+        synchronized (this) {
+            if (vd == null || lector == null) return;
+            vd.setSurface(null);
+            final ImageReader este = lector;
+            ui.postDelayed(() -> { synchronized (this) { if (vd != null && lector == este) vd.setSurface(este.getSurface()); } }, 100);
+        }
+    }
+
     private void copiar(long t) {
         // (diez minutos: si se cierra cam-ui y se vuelve a abrir, sigue solo)
         if (t - tBueno > 600000) { ui.post(() -> parar("Se perdió la conexión con cam-ui.")); return; }
         // ¿ha girado? No todos los móviles avisan (o no a un servicio): se mira, que no cuesta nada
         if (t - tGiro > 250) { tGiro = t; ajustar(); }
+        empujar(t);
         if (enviando.get() >= A_LA_VEZ || t - tFallo < 1000) return;
         byte[] jpg = null;
         long enc = 0;

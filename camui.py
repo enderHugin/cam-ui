@@ -5891,7 +5891,7 @@ var HZ = __SYNC_TONE__;
 var COUNT = __SYNC_COUNT__;
 var PCNAME = __SYNC_PCNAME__;
 var ctx = null, unlocked = false, emitting = false, runSeen = 0, wake = null, closed = false;
-var playing = null;
+var playing = null, counting = null;
 var flash = document.getElementById("flash"), msg = document.getElementById("msg");
 var big = document.getElementById("big"), go = document.getElementById("go");
 var stop = document.getElementById("stop"), ui = document.getElementById("ui");
@@ -6005,7 +6005,8 @@ stop.onclick = function () { finish(true); };
 // qué está sonando por el altavoz a la hora p (performance.now): la hora del reloj del sonido
 function heardAt(p) {
   if (ctx.getOutputTimestamp) {
-    var ts = ctx.getOutputTimestamp();
+    var ts = null;
+    try { ts = ctx.getOutputTimestamp(); } catch (e) {}
     if (ts && ts.performanceTime > 0 && ts.contextTime > 0) {
       var h = ts.contextTime + (p - ts.performanceTime) / 1000;
       // (hay navegadores que la dan mal; con ella, sonaba pero no parpadeaba: solo si es creíble)
@@ -6037,10 +6038,10 @@ function countdown(run) {
   var n = COUNT;
   big.className = "";
   say("Enseña esta pantalla a las cámaras.", n);
-  var iv = setInterval(function () {
+  counting = setInterval(function () {
     n -= 1;
     if (n > 0) { big.textContent = n; return; }
-    clearInterval(iv);
+    clearInterval(counting); counting = null;
     play(run);
   }, 1000);
 }
@@ -6116,10 +6117,13 @@ function poll() {
       if (closed) { if (playing) { finish(true); } say("La sincronización se ha cerrado en el PC."); show(false); return; }
       if (!st) { return; }
       drawDevs(st.devs);                                     // cuántas faltan, y cómo van
-      if (emitting) {
-        if (st.state === "terminando" && playing) { finish(true); }
-        else if (playing && !playing.mute && st.msg && !st.devs) { msg.textContent = st.msg; }  // «Listas 5 de 8...»
+      if (emitting && st.state === "grabando" && (!playing || playing.run === st.run)) {
+        if (playing && !playing.mute && st.msg && !st.devs) { msg.textContent = st.msg; }  // «Listas 5 de 8...»
         return;
+      }
+      if (emitting) {        // el PC ha terminado, o se ha cortado: aquí tampoco se sigue parpadeando solo
+        if (playing) { finish(true); }
+        else if (counting) { clearInterval(counting); counting = null; emitting = false; big.textContent = ""; }
       }
       if (st.state === "grabando" && st.run !== runSeen) {
         if (!unlocked) { say("Toca \\u00abEmpezar\\u00bb."); show(true); return; }
@@ -8130,6 +8134,7 @@ SYNC_MAX_SPREAD = 0.025      # (s) lo más que pueden discrepar los trozos de lo
 SYNC_LIMIT_MS = 2000         # lo más que se pone en «Retardo ms» y en «Ajuste A/V»
 SYNC_CANDIDATES = 8         # picos de la búsqueda gruesa que se afinan (con 3, una cámara que veía
                             # poco y flojo podía quedarse fuera aunque encajara con 0,9)
+SYNC_ROOM = 200 * 2 ** 20    # sitio en el disco para la grabación de prueba
 SYNC_START_TIMEOUT_S = 25.0  # grabando la prueba, si el móvil no empieza en este tiempo: se cancela
 
 
@@ -10212,6 +10217,7 @@ class FFmpegEngine:
         self.proc = None
         self.lock = threading.Lock()
         self.err = deque(maxlen=60)
+        self.disk_full = False          # ffmpeg ha dicho que no queda sitio donde graba
         self.latest = None
         self.frame_count = 0
         # motor de siempre: momentos en que cambió lo que se ve en cada casilla, mirado en CADA
@@ -10283,6 +10289,7 @@ class FFmpegEngine:
             if self._abort:
                 return False, "cancelado"
             self.err.clear()
+            self.disk_full = False
             self.latest = None
             self.frame_count = 0
             self.levels = [-90.0, -90.0]
@@ -10459,6 +10466,8 @@ class FFmpegEngine:
                     rb["n"].setdefault(rb["last"], [0, 0])[0] += int(mp.group(1))
                     continue
                 rb["last"] = None
+                if "No space left on device" in s:
+                    self.disk_full = True
                 m = _METER_RE.search(s)
                 if m:
                     self._nmeter += 1
@@ -11747,6 +11756,43 @@ def sync_devs_text(d):
         head = "{0} cámara{1} por sincronizar".format(n, "" if n == 1 else "s")
         cap = ""
     return head, cap
+
+
+def disk_free(path):
+    """Bytes libres en el disco de esa carpeta (o de la primera de más arriba que exista); -1: no se sabe."""
+    try:
+        path = os.path.abspath(path)
+        while not os.path.isdir(path) and os.path.dirname(path) != path:
+            path = os.path.dirname(path)
+        return shutil.disk_usage(path).free
+    except (OSError, ValueError):
+        return -1
+
+
+def disk_name(path):
+    """Cómo decirle a alguien qué disco es: «C:», o la carpeta."""
+    return os.path.splitdrive(os.path.abspath(path))[0] or path
+
+
+def roomy_tmp(prefix, need, *others):
+    """Una carpeta temporal en un sitio con sitio: la de siempre, y si ahí no caben need bytes, la primera de
+    others donde quepan. (carpeta, "") o (None, por qué no)."""
+    places = [tempfile.gettempdir()] + [p for p in others if p]
+    free = [disk_free(p) for p in places]
+    for k, p in enumerate(places):
+        if free[k] >= need or free[k] < 0:
+            try:
+                d = tempfile.mkdtemp(prefix=prefix, dir=p if k else None)
+            except OSError as e:
+                log.info("carpeta temporal en %s: %r", p, e)
+                continue
+            if k:
+                log.info("carpeta temporal: en %s quedan %d MB; se usa %s", places[0], free[0] >> 20, p)
+            return d, ""
+    if max(free) >= need:
+        return None, "No se puede escribir en ninguna carpeta temporal."
+    return None, "No queda sitio en el disco {0} (quedan {1} MB): libera espacio y vuelve a probar.".format(
+        disk_name(places[0]), max(0, free[0] >> 20))
 
 
 class SyncDialog:
@@ -19321,9 +19367,15 @@ class CamApp:
             self._sync_result = why
             self._sync_ui(force=True)
             return
+        tmpdir, why = roomy_tmp("camui_sincronizar_", SYNC_ROOM, self.v_dir.get(), HERE, os.path.expanduser("~"))
+        if tmpdir is None:
+            log.warning("sincronizar: %s", why)
+            b.set("error", why)
+            self._sync_result = why
+            self._sync_ui(force=True)
+            return
         run = b.set("preparando", new_run=True)
         self._sync_map = None
-        tmpdir = tempfile.mkdtemp(prefix="camui_sincronizar_")
         outfile = os.path.join(tmpdir, "prueba.mkv")
         aud = plan.get("audio") or {}
         plan["xaudio"] = self._xaudio_now(plan)
@@ -19445,6 +19497,9 @@ class CamApp:
                 b.set("error", self._sync_result)
             else:
                 self._sync_result = self._sync_apply_result(s, res)
+                if s.get("cut"):
+                    self._sync_result += "\n(La prueba se cortó antes de acabar: {0} Se ha medido con lo que " \
+                                         "dio tiempo.)".format(s["cut"])
                 b.set("hecho" if self._sync_prev is not None and s.get("applied") else "error",
                       self._sync_result)
             self._sync_ui(force=True)
@@ -19700,7 +19755,9 @@ class CamApp:
                 self.busy = False
                 done(res)
                 self._refresh_buttons()
-            if (self.previewing or self.recording) and not self.busy and not self.eng.is_running():
+            if (self.previewing or self.recording) and not self.busy and (
+                    not self.eng.is_running() or (self.recording and self.eng.disk_full)):
+                # (con el disco lleno, el ffmpeg nuevo deja de grabar pero sigue con la vista previa)
                 self._on_died()
             elif (self.previewing and not self.busy and not self._stuck_warned and
                   self.eng.frame_count == 0 and self.eng._spawn_t and
@@ -19821,6 +19878,11 @@ class CamApp:
             except Exception:
                 pass
         dot = "●" if el % 2 == 0 else "○"
+        if time.time() - getattr(self, "_free_t", 0.0) > 10.0 and self.rec_path and not self._sync:
+            self._free_t, free = time.time(), disk_free(self.rec_path)      # (que no se llene sin avisar)
+            if 0 <= free < 500 * 2 ** 20:
+                self._set_status("⚠ Queda poco sitio en el disco {0}: {1} MB. Al llenarse, la grabación se "
+                                 "para.".format(disk_name(self.rec_path), free >> 20))
         txt = "{0} {1:02d}:{2:02d}:{3:02d}".format(dot, el // 3600, (el // 60) % 60, el % 60)
         if self.mode != "mini":
             txt += "  {0:.0f} MB".format(mb)
@@ -19828,11 +19890,25 @@ class CamApp:
             self.lbl_ms.config(text="{0:.0f} MB".format(mb))
         self.lbl_timer.config(text=txt, foreground=REC_RED)
 
+    def _disk_full(self, folder):
+        """Si ffmpeg se ha parado porque el disco está lleno, dicho en claro; si no, ""."""
+        if not self.eng.disk_full:
+            return ""
+        return "El disco {0} está lleno (quedan {1} MB).".format(disk_name(folder), max(0, disk_free(folder) >> 20))
+
     def _on_died(self):
-        if getattr(self, "_sync", None) is not None and self._sync.get("recording"):
+        s = getattr(self, "_sync", None)
+        if s is not None and s.get("recording"):
             log.error("sincronizar: ffmpeg se detuvo grabando la prueba:\n%s", self.eng.last_errors())
-            self._sync_finish(cancel="Se cortó la grabación de prueba (¿se desconectó una "
-                                     "cámara?). Vuelve a probar.")
+            why = self._disk_full(s["dir"]) or "Se cortó la grabación de prueba (¿se desconectó una cámara?)."
+            live = s.get("live")
+            if live is not None and live.ok and s.get("t_started"):
+                # lo grabado hasta ahí vale: se mide con eso, en vez de tirarlo
+                s["cut"] = why
+                s["bits"] = int(max(10, (time.time() - s["t_started"]) / SYNC_BIT_S))
+                self._sync_finish()
+            else:
+                self._sync_finish(cancel=why + " Vuelve a probar.")
             return
         was_rec, path, final = self.recording, self.rec_path, self.rec_final
         err = self.eng.last_errors()
@@ -19853,7 +19929,9 @@ class CamApp:
                 return
         self.hub.close(wait=False)        # parado del todo: las cámaras, libres
         self._set_idle("ffmpeg se detuvo.")
-        msg = "ffmpeg se detuvo de forma inesperada (¿cámara desconectada?).\n\n" + err
+        full = self._disk_full(path) if was_rec and path else ""
+        msg = full + " La grabación se ha parado ahí.\n\nLibera espacio, o elige otra carpeta en Salida." if full \
+            else "ffmpeg se detuvo de forma inesperada (¿cámara desconectada?).\n\n" + err
         if was_rec:
             ok, shown, _m = self._finalize(path, final)
             msg += "\n\nEl vídeo parcial está en:\n{0}".format(shown)
