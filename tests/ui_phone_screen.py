@@ -169,7 +169,7 @@ try:
 
     # 3) el código de envío de la app
     src = os.path.join(os.path.dirname(HERE), "android", "src", "io", "github", "enderhugin", "camui",
-                       "pantalla", "Envio.java")
+                       "pantalla")
     with open(os.path.join(HOME, "P.java"), "w") as f:
         f.write('''import io.github.enderhugin.camui.pantalla.Envio;
 import java.nio.file.*;
@@ -182,7 +182,8 @@ public class P { public static void main(String[] a) throws Exception {
   for (int i = 1; i <= 100; i++) { if (e.fotograma(j, 1000 + i, "enc=1;app=1") == 200) ok++; if (i %% 3 == 0) { if (e.sonido(s, 48000, n) != 200) throw new Exception("sonido"); n += 7200; } long w = i * 50L - (System.nanoTime() - t0) / 1000000; if (w > 0) Thread.sleep(w); }
   System.out.println("bien " + ok);
 } }'''.replace("%%", "%"))
-    subprocess.run(["javac", "-d", HOME, src, os.path.join(HOME, "P.java")], check=True, capture_output=True)
+    subprocess.run(["javac", "-d", HOME, os.path.join(src, "Envio.java"), os.path.join(src, "Confianza.java"),
+                    os.path.join(HOME, "P.java")], check=True, capture_output=True)
     jpg = os.path.join(HOME, "p.jpg")
     Image.new("RGB", (480, 1040), (20, 160, 60)).save(jpg)
 
@@ -204,7 +205,7 @@ public class P { public static void main(String[] a) throws Exception {
     # 4)
     p = java(q["b"], q["s"], "0" * 64, jpg)
     assert pump(lambda: p.poll() is not None, 20)
-    assert "no es el cam-ui del enlace" in p.communicate()[1]
+    assert "no es ese cam-ui" in p.communicate()[1]
     for host, want in (("127.0.0.1", "true"), ("192.168.1.7:8555", "true"), ("100.100.1.2", "true"),
                        ("8.8.8.8", "false")):
         assert java("https://" + host, q["s"], q["f"], "local").communicate()[0].strip() == "local " + want, host

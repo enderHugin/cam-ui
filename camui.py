@@ -44,6 +44,7 @@ import sys
 import json
 import ssl
 import base64
+import ipaddress
 import math
 import time
 import secrets
@@ -115,7 +116,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.24"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 75                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 76                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -3322,6 +3323,7 @@ class LanFinder:
 
     def __init__(self, port=LAN_PORT, targets=None):
         self.port = int(port)
+        self.app = None                 # (pack 76) lo que se contesta a la app de Android (función)
         self.id = secrets.token_hex(6)
         self.name = (socket.gethostname() or "PC").split(".")[0][:40]
         self.offer = None               # puerto de «En la red» que se anuncia (None: nada)
@@ -3408,6 +3410,17 @@ class LanFinder:
             except Exception:
                 continue
             if not isinstance(m, dict) or m.get("camui") != 1 or m.get("id") == self.id:
+                continue
+            if m.get("q") == 2:
+                # la app de Android busca cam-uis: se le contesta solo a ella, y solo dentro de la red
+                try:
+                    a = ipaddress.ip_address(addr[0])
+                    info = self.app() if self.app and (a.is_private or a.is_loopback) else None
+                except Exception as e:
+                    log.info("buscar cam-ui desde un móvil: %r", e)
+                    info = None
+                if info:
+                    self._send(dict(info, camui=1), addr)
                 continue
             if m.get("q"):
                 if self.offer:
@@ -4625,7 +4638,7 @@ PHONECAM_JPEG_QUALITY = 0.82
 # en iPhone/iPad, Larix Screencaster hacia una emisión que cam-ui deja esperando (ver _is_listen_spec).
 PHONE_APP_URL = "https://enderhugin.github.io/cam-ui/cam-ui-pantalla.apk"
 PHONE_APP_ID = "io.github.enderhugin.camui.pantalla"
-PHONE_APP_VERSION = 2                      # el versionCode publicado (android/VERSION)
+PHONE_APP_VERSION = 3                      # el versionCode publicado (android/VERSION)
 PHONECAM_JPEG_MAX = 6 * 1024 * 1024    # tope de tamaño por fotograma recibido, contra abusos
 PHONECAM_STALE_SECONDS = 8             # sin fotogramas nuevos este tiempo: la cámara se da por caída
 PHONECAM_STATS_SECONDS = 5.0           # cada cuánto se anota en camui.log cómo llega cada móvil
@@ -5428,7 +5441,8 @@ function phoneScreen(larix) {
         return;
       }
       var q = "b=" + encodeURIComponent(location.origin) + "&s=" + d.sid + "&f=" + d.fp +
-              "&n=" + encodeURIComponent(pcName) + "&q=" + quality + "&v=__PHONE_APP_VERSION__";
+              "&n=" + encodeURIComponent(pcName) + "&q=" + quality + "&v=__PHONE_APP_VERSION__" +
+              "&k=__PHONECAM_DEV_SECRET__";        // (la app se queda con él: no hay que volver aquí)
       // si la app no está, el navegador vuelve a esta misma página con «#falta»
       document.getElementById("mgo").href = "intent://pantalla?" + q +
         "#Intent;scheme=camui;package=__PHONE_APP_ID__;S.browser_fallback_url=" +
@@ -6389,6 +6403,11 @@ class PhoneCamHub:
     def __init__(self, new_cam_q, pair_q):
         self._new_cam_q = new_cam_q
         self._pair_q = pair_q
+        self.app_q = deque()            # móviles con la app que piden permiso (ver app_pair)
+        self._app_pair = None           # el que lo está pidiendo ahora (uno a la vez)
+        self._app_no = {}               # ip -> hasta cuándo no se la atiende (se le dijo que no)
+        self.pc_id, self.ca_hex = "", ""    # quién es este cam-ui, para siempre (ver app_info)
+        self.in_use = lambda sid: False     # ¿hay una casilla con esa sesión? (lo pone CamApp)
         self.screen_q = deque()         # iPhones que quieren compartir su pantalla (ver /cam/screen)
         self.cert_fp = ""               # huella (sha256) del certificado: la app solo se fía de ese
         self._lk = threading.Lock()
@@ -6463,6 +6482,9 @@ class PhoneCamHub:
                 pem = f.read().split("-----END CERTIFICATE-----")[0] + "-----END CERTIFICATE-----\n"
             self.cert_fp = hashlib.sha256(ssl.PEM_cert_to_DER_cert(
                 pem[pem.index("-----BEGIN"):])).hexdigest()
+            with open(PHONECAM_CA_CERT_FILE, encoding="ascii", errors="replace") as f:
+                der = ssl.PEM_cert_to_DER_cert(f.read().strip() + "\n")
+            self.pc_id, self.ca_hex = hashlib.sha256(der).hexdigest()[:32], der.hex()
         except Exception as e:
             log.warning("huella del certificado: %r", e)
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -6664,6 +6686,110 @@ class PhoneCamHub:
         with self._lk:
             s = self._sessions.get(sid)
             return s.get("ip") if s else None
+
+    # ---- la app de Android que busca cam-uis en la red (pack 76) --
+    # La app pregunta por UDP quién hay (LanFinder) y aquí, por HTTPS, qué cam-ui es (app_info). La
+    # primera vez pide permiso: el PC y el móvil enseñan el mismo código de 6 cifras y en el PC se dice
+    # que sí. Desde ahí el móvil tiene su secreto, el mismo tipo que guarda la página (add_device): vale
+    # para siempre, hasta que se «olvide» en Ajustes. El certificado de este PC cambia al cambiar su IP;
+    # lo que no cambia es la CA que lo firma (_phonecam_ensure_ca): esa es la que recuerda la app.
+    #
+    # El código no se puede falsear desde en medio: sale de la huella del certificado que ve cada uno y
+    # de dos números al azar, y el móvil se compromete con el suyo (commit) antes de conocer el otro.
+    APP_PAIR_S = 120.0
+    APP_SEEN_S = 12.0                   # sin que la app pregunte: se ha ido
+
+    def app_info(self):
+        """Lo que se le dice a cualquier móvil de la red: el nombre de este PC y dónde llamar."""
+        if not self.active or not self.pc_id:
+            return None
+        v = self.viewer
+        return {"id": self.pc_id, "name": (socket.gethostname() or "PC").split(".")[0][:40],
+                "pack": APP_PACK, "cam": self.port, "app": PHONE_APP_VERSION,
+                "view": int(v.port) if v is not None and getattr(v, "active", False) and v.port else 0}
+
+    @staticmethod
+    def app_code(fp, na, nb):
+        h = hashlib.sha256((fp + na + nb).encode("ascii")).hexdigest()
+        return "{0:06d}".format(int(h[:12], 16) % 1000000)
+
+    def app_pair(self, ip, commit, label):
+        """Empieza un emparejamiento. (ficha, "") o (None, por qué no)."""
+        now = time.time()
+        with self._lk:
+            if self._app_no.get(ip, 0) > now:
+                return None, "no"
+            p = self._app_pair
+            if p and p["ip"] != ip and p["state"] == "espera" and now - p["t"] < self.APP_PAIR_S and \
+                    now - p["seen"] < self.APP_SEEN_S:
+                return None, "ocupado"
+            if p and p["state"] in ("nuevo", "espera"):
+                p["state"] = "caducado"
+            p = self._app_pair = {"id": secrets.token_hex(16), "nb": secrets.token_hex(16), "commit": commit,
+                                  "name": label, "ip": ip, "t": now, "seen": now, "state": "nuevo",
+                                  "code": "", "key": ""}
+        return p, ""
+
+    def app_reveal(self, pid, na):
+        with self._lk:
+            p = self._app_pair
+            if not p or p["id"] != pid or p["state"] != "nuevo" or \
+                    hashlib.sha256(na.encode("ascii", "replace")).hexdigest() != p["commit"]:
+                return False
+            p["code"], p["state"] = self.app_code(self.cert_fp, na, p["nb"]), "espera"
+        self.app_q.append(p)
+        return True
+
+    def app_state(self, pid):
+        with self._lk:
+            p = self._app_pair
+            if not p or p["id"] != pid:
+                return {"state": "caducado"}
+            p["seen"] = time.time()
+            if p["state"] == "espera" and p["seen"] - p["t"] > self.APP_PAIR_S:
+                p["state"] = "caducado"
+            return {"state": p["state"], "key": p["key"]}
+
+    def app_waiting(self, p):
+        """¿Sigue ese móvil esperando a que aquí se diga algo?"""
+        now = time.time()
+        return p["state"] == "espera" and now - p["t"] < self.APP_PAIR_S and now - p["seen"] < self.APP_SEEN_S
+
+    def app_answer(self, p, ok):
+        if p["state"] != "espera":
+            return False
+        if ok:
+            key = secrets.token_urlsafe(24)
+            self.add_device(key, p["name"])
+            p["key"] = key
+        else:
+            with self._lk:
+                self._app_no[p["ip"]] = time.time() + 30.0
+        p["state"] = "si" if ok else "no"
+        return True
+
+    def app_session(self, key, label, ip, kind):
+        """La app de un móvil ya emparejado quiere mandar su pantalla (kind "screen") o abrir la página de
+        su cámara ("cam"). None si no se le conoce."""
+        info = self.upgrade_device_name(key, label)
+        if not isinstance(info, dict):
+            return None
+        self.touch_device(key)
+        name = str(info.get("name") or "Móvil")
+        if kind == "cam":
+            return {"ok": True, "path": "/cam?t={0}&sid={1}&dev={2}".format(
+                self.token, self.new_session(name), key)}
+        old = info.get("screen_sid")
+        if not (old and self.latest(old) is not None and self.in_use(old)):   # (la suya sigue puesta: vale)
+            with self._lk:
+                self._sessions.pop(old, None)       # (es del mismo móvil: así la nueva se llama igual)
+            old = self.new_session("Pantalla de " + name, ip=ip)
+            with self._lk:
+                devices = _phonecam_load_devices()
+                if isinstance(devices.get(key), dict):
+                    devices[key]["screen_sid"] = old
+                    _phonecam_save_devices(devices)
+        return {"ok": True, "sid": old, "fp": self.cert_fp}
 
     # ---- dispositivos ya emparejados antes (ver el comentario junto a PHONECAM_DEVICES_FILE) --
     # a diferencia de self._sessions (en memoria, se olvida al apagar «Cámara del móvil»), esto
@@ -7099,6 +7225,11 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
             # /add/ready más abajo, y el comentario junto a _PHONECAM_ADD_HTML).
             self._send(200, _PHONECAM_ADD_HTML, "text/html; charset=utf-8", cache=False)
             return
+        if path == "/app/hello":
+            info = hub.app_info()
+            self._send(200 if info else 503, json.dumps(dict(info or {}, camui=1, ca=hub.ca_hex)).encode("utf-8"),
+                       "application/json; charset=utf-8", cache=False)
+            return
         if path == "/sync" or path == "/sync/state":
             # la claqueta de «Sincronizar» (ver SyncBeacon): solo con el token de su QR
             params = self._parse_qs(qs)
@@ -7146,10 +7277,50 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
                               .replace(b"__PHONECAM_VIEWER_URL__", self._viewer_url().encode("utf-8")))
         self._send(200, body, "text/html; charset=utf-8", cache=False)
 
+    def _app_post(self, hub, what):
+        """Lo que pide la app de Android (ver PhoneCamHub.app_pair): JSON en el cuerpo, para que ningún
+        secreto acabe en una dirección."""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n <= 0 or n > 4096:
+            self.close_connection = True
+            self._send(400, b"", "text/plain")
+            return
+        ip = self.client_address[0]
+        try:
+            q = json.loads(self.rfile.read(n).decode("utf-8"))
+            get = lambda k, m=80: str(q.get(k) or "")[:m]
+            label = _phonecam_device_label("Android", urllib.parse.quote(get("label", 40)))
+            if what == "pair" and re.match(r"^[0-9a-f]{64}$", get("commit")):
+                p, why = hub.app_pair(ip, get("commit"), label)
+                out = {"ok": True, "id": p["id"], "nb": p["nb"]} if p else {"ok": False, "error": why}
+            elif what == "reveal":
+                out = {"ok": hub.app_reveal(get("id"), get("na"))}
+            elif what == "state":
+                out = dict(hub.app_state(get("id")), ok=True)
+            elif what == "session":
+                out = hub.app_session(get("key"), label, ip, get("kind")) or {"ok": False, "error": "desconocido"}
+                log.info("app de Android: %s (%s) %s", ip, label,
+                         "entra" if out["ok"] else "ya no está en la lista: tiene que pedir permiso")
+            else:
+                self._send(404, b"", "text/plain")
+                return
+        except (OSError, ConnectionError):
+            self.close_connection = True
+            return
+        except Exception as e:
+            log.info("app de Android: petición rara: %r", e)
+            self._send(400, b"", "text/plain")
+            return
+        self._send(200, json.dumps(out).encode("utf-8"), "application/json; charset=utf-8", cache=False)
+
     def do_POST(self):
         hub = self.server.hub
         path, _, qs = self.path.partition("?")
-        if not path.startswith(("/cam/ingest/", "/cam/audio/")) and path != "/add/password":
+        if not path.startswith(("/cam/ingest/", "/cam/audio/")) and path != "/add/password" and \
+                not path.startswith("/app/"):
             self._drain_body()
         if path in ("/sync/go", "/sync/started", "/sync/done"):
             params = self._parse_qs(qs)
@@ -7164,6 +7335,9 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
                 run, bits = 0, None
             b.post(path[len("/sync/"):], run, bits)
             self._send(200, b'{"ok":true}', "application/json", cache=False)
+            return
+        if path.startswith("/app/"):
+            self._app_post(hub, path[5:])
             return
         if path == "/add/password":
             # alternativa al QR (ver PHONECAM_PW_*): {"pass": ..., "label": ...} en el cuerpo
@@ -11249,6 +11423,80 @@ class PhoneCamQrDialog:
             pass
 
 
+class AppPairDialog:
+    """«¿Permitir a este móvil?»: siempre encima, con el código que tiene que salir en él. Se cierra sola si
+    el móvil deja de esperar."""
+
+    def __init__(self, parent, hub, p):
+        self.hub, self.p, self.alive = hub, p, True
+        top = self.top = tk.Toplevel(parent)
+        top.title("Un móvil quiere conectarse")
+        top.configure(bg=PANEL)
+        top.resizable(False, False)
+        try:
+            top.attributes("-topmost", True)
+        except Exception:
+            pass
+        top.protocol("WM_DELETE_WINDOW", self.no)
+        top.bind("<Escape>", lambda e: self.no())
+        top.bind("<Destroy>", lambda e: setattr(self, "alive", False) if e.widget is top else None)
+        frm = ttk.Frame(top, padding=18)
+        frm.pack()
+        ttk.Label(frm, text="¿Dejas que «{0}» se conecte?".format(p["name"]),
+                  font=(UI_FONT, 12, "bold"), wraplength=380, justify="left").pack(anchor="w")
+        ttk.Label(frm, text="Mira que en la app de ese móvil salga este mismo código:",
+                  wraplength=380, justify="left").pack(anchor="w", pady=(10, 4))
+        self.lbl_code = ttk.Label(frm, text=p["code"][:3] + " " + p["code"][3:], font=(UI_FONT, 26, "bold"))
+        self.lbl_code.pack(pady=(2, 8))
+        ttk.Label(frm, text="Podrá enviar su pantalla y su cámara a este cam-ui. Solo se pregunta la primera "
+                  "vez; se puede olvidar en Ajustes.", style="Muted.TLabel", wraplength=380,
+                  justify="left").pack(anchor="w")
+        b = ttk.Frame(frm)
+        b.pack(fill="x", pady=(16, 0))
+        self.btn_yes = ttk.Button(b, text="Permitir", style="Accent.TButton", command=self.yes)
+        self.btn_yes.pack(side="left")
+        self.btn_no = ttk.Button(b, text="No permitir", command=self.no)
+        self.btn_no.pack(side="right")
+        try:
+            top.update_idletasks()
+            w, h = top.winfo_reqwidth(), top.winfo_reqheight()
+            if parent.winfo_viewable():
+                x = parent.winfo_rootx() + max(0, (parent.winfo_width() - w) // 2)
+                y = parent.winfo_rooty() + max(0, (parent.winfo_height() - h) // 2)
+            else:                                 # cam-ui está en la bandeja
+                x, y = (top.winfo_screenwidth() - w) // 2, (top.winfo_screenheight() - h) // 2
+            top.geometry("+{0}+{1}".format(x, y))
+            top.lift()
+        except Exception:
+            pass
+        self._tick()
+
+    def _tick(self):
+        if not self.alive:
+            return
+        if not self.hub.app_waiting(self.p):
+            self.close()
+            return
+        self.top.after(500, self._tick)
+
+    def yes(self):
+        self.hub.app_answer(self.p, True)
+        self.close()
+
+    def no(self):
+        self.hub.app_answer(self.p, False)
+        self.close()
+
+    def close(self):
+        if not self.alive:
+            return
+        self.alive = False
+        try:
+            self.top.destroy()
+        except Exception:
+            pass
+
+
 def sync_devs_text(d):
     """(cuántas, qué dice el dibujo) del mapa de aparatos de «Sincronizar» (ver
     CamApp._sync_devs); lo mismo dice la página del móvil (_SYNC_HTML, drawDevs)."""
@@ -12368,6 +12616,8 @@ class CamApp:
         self.hub.net_audio = bool(self.v_xaudio.get())
         # los otros cam-ui de la red (pack 61): se anuncian y aparecen solos en la lista
         self.lan = LanFinder()
+        self.lan.app = self.phonecam.app_info       # y contestan a la app de Android (pack 76)
+        self.phonecam.in_use = self._airplay_in_use
         self._lan_t = 0.0
         try:
             self.lan.start()
@@ -17779,6 +18029,20 @@ class CamApp:
         self._phonecam_pair_shown_at = time.time()
         self._phonecam_popup_qr(url, photo)
 
+    def _app_pair_dialog(self, p):
+        """Un móvil con la app pide permiso para conectarse (ver PhoneCamHub.app_pair): se enseña el mismo
+        código que sale en él, para saber que es ese y no otro."""
+        old = getattr(self, "_app_dlg", None)
+        if old is not None:
+            old.close()
+        try:
+            self._app_dlg = AppPairDialog(self.root, self.phonecam, p)
+        except Exception as e:
+            log.warning("no se pudo abrir la ventana para permitir un móvil: %r", e)
+            return
+        log.info("app de Android: %s (%s) pide permiso", p["ip"], p["name"])
+        self._set_status("Un móvil («{0}») pide permiso para conectarse.".format(p["name"]))
+
     def _phonecam_popup_qr(self, url, photo):
         self._phonecam_close_popup_qr()
         on_install = None if photo is not None else self._phonecam_offer_qr_install
@@ -19100,6 +19364,8 @@ class CamApp:
                     self.phonecam.screen_q.append(req)
                 else:
                     self._phone_screen_listen(req)
+            while self.phonecam.app_q:
+                self._app_pair_dialog(self.phonecam.app_q.popleft())
             while self._phonecam_pair_q:
                 self._phonecam_show_pair_qr(self._phonecam_pair_q.popleft())
             while self._phonecam_remote_q:

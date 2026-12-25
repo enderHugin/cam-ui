@@ -84,7 +84,7 @@ public class PantallaService extends Service {
         soltar(); // (si ya se estaba compartiendo: se empieza de nuevo con el enlace nuevo)
         try {
             Uri u = i.getData();
-            envio = new Envio(u.getQueryParameter("b"), u.getQueryParameter("s"), u.getQueryParameter("f"));
+            envio = new Envio(u.getQueryParameter("b"), u.getQueryParameter("s"), u.getQueryParameter("f"), u.getQueryParameter("c"));
             String q = u.getQueryParameter("q");
             auto = true;
             nivel = 1;
@@ -274,7 +274,7 @@ public class PantallaService extends Service {
                     estado = sonando ? "✅ Llega la imagen y el sonido." : "✅ Llega la imagen (sin sonido).";
                 } else if (c != 404) { tFallo = SystemClock.elapsedRealtime(); estado = "⚠️ cam-ui se está cerrando o abriendo…";
                 } else if (malos.incrementAndGet() <= 20) tFallo = SystemClock.elapsedRealtime(); // uno por segundo: puede estar volviendo a abrirse
-                else ui.post(() -> parar("cam-ui ha cerrado esta conexión. Vuelve a tocar «Compartir la pantalla» en su página."));
+                else ui.post(() -> parar("cam-ui ha cerrado esta conexión. Vuelve a tocar «Compartir la pantalla»."));
             } catch (Exception x) { tFallo = SystemClock.elapsedRealtime(); estado = "⚠️ Sin conexión con cam-ui ahora mismo…"; Log.i(T, "envio: " + x); }
             finally { enviando.decrementAndGet(); }
         });

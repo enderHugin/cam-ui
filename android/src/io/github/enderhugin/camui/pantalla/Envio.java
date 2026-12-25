@@ -6,79 +6,30 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
-import java.net.Socket;
 import java.net.URL;
-import java.security.MessageDigest;
-import java.security.SecureRandom;
-import java.security.cert.CertificateException;
-import java.security.cert.X509Certificate;
-import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.HttpsURLConnection;
-import javax.net.ssl.SSLContext;
-import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocketFactory;
-import javax.net.ssl.TrustManager;
-import javax.net.ssl.X509TrustManager;
 
 /** Manda fotogramas y sonido a cam-ui, igual que la página del móvil (/cam/ingest y /cam/audio). Sin nada
- *  de Android, para poder probarlo en un PC (tests/unit_android_envio.py).
- *  El certificado de cam-ui es suyo propio: en vez de fiarse de cualquiera, solo vale el que tenga la
- *  huella que venía en el enlace. Y solo a equipos de la red local. */
+ *  de Android, para poder probarlo en un PC (tests/ui_phone_screen.py). Solo al cam-ui del enlace (ver
+ *  Confianza), y solo a equipos de la red local. */
 public final class Envio {
-    // lo que identifica a cam-ui es la huella, no el nombre. Tiene que ser SIEMPRE el mismo objeto: Android
-    // solo reutiliza la conexión si lo es; con uno nuevo por envío (como en la 1.0), cada imagen abría una
-    // conexión segura nueva, y por wifi quedaban muy pocos fotogramas por segundo
-    private static final HostnameVerifier NOMBRE = new HostnameVerifier() {
-        public boolean verify(String x, SSLSession y) { return true; }
-    };
-
     private final String base, sid;
     private final SSLSocketFactory ssl;
 
-    public Envio(String base, String sid, final String huella) throws Exception {
+    public Envio(String base, String sid, String huella) throws Exception { this(base, sid, huella, null); }
+
+    public Envio(String base, String sid, String huella, String ca) throws Exception {
         URL u = new URL(base);
         if (!"https".equals(u.getProtocol()) || !sid.matches("[A-Za-z0-9_-]{4,64}") || !huella.matches("[0-9a-f]{64}"))
             throw new IOException("Enlace no válido");
         this.base = "https://" + u.getAuthority();
         this.sid = sid;
-        SSLContext c = SSLContext.getInstance("TLS");
-        c.init(null, new TrustManager[] { new X509TrustManager() {
-            public void checkClientTrusted(X509Certificate[] x, String a) throws CertificateException { throw new CertificateException(); }
-            public void checkServerTrusted(X509Certificate[] x, String a) throws CertificateException {
-                try {
-                    StringBuilder h = new StringBuilder();
-                    for (byte b : MessageDigest.getInstance("SHA-256").digest(x[0].getEncoded())) h.append(String.format("%02x", b & 255));
-                    if (h.toString().equals(huella)) return;
-                } catch (Exception e) { throw new CertificateException(e); }
-                throw new CertificateException("no es el cam-ui del enlace");
-            }
-            public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
-        } }, new SecureRandom());
-        ssl = new SinEsperas(c.getSocketFactory());
-    }
-
-    /** Conexiones que mandan cada trozo en cuanto lo tienen (si no, el final de cada imagen puede esperar). */
-    private static final class SinEsperas extends SSLSocketFactory {
-        private final SSLSocketFactory f;
-        SinEsperas(SSLSocketFactory f) { this.f = f; }
-        private static Socket ya(Socket s) throws IOException { s.setTcpNoDelay(true); return s; }
-        public String[] getDefaultCipherSuites() { return f.getDefaultCipherSuites(); }
-        public String[] getSupportedCipherSuites() { return f.getSupportedCipherSuites(); }
-        public Socket createSocket() throws IOException { return ya(f.createSocket()); }
-        public Socket createSocket(Socket s, String h, int p, boolean c) throws IOException { ya(s); return f.createSocket(s, h, p, c); }
-        public Socket createSocket(String h, int p) throws IOException { return ya(f.createSocket(h, p)); }
-        public Socket createSocket(String h, int p, InetAddress l, int q) throws IOException { return ya(f.createSocket(h, p, l, q)); }
-        public Socket createSocket(InetAddress h, int p) throws IOException { return ya(f.createSocket(h, p)); }
-        public Socket createSocket(InetAddress h, int p, InetAddress l, int q) throws IOException { return ya(f.createSocket(h, p, l, q)); }
+        ssl = Confianza.fabrica(huella, ca, null);
     }
 
     /** true si ese equipo es de la red local (o de una VPN personal tipo Tailscale). Usa la red. */
-    public boolean esLocal() throws IOException {
-        InetAddress a = InetAddress.getByName(new URL(base).getHost());
-        byte[] b = a.getAddress();
-        return a.isSiteLocalAddress() || a.isLinkLocalAddress() || a.isLoopbackAddress()
-            || (b.length == 16 && (b[0] & 0xfe) == 0xfc) || (b.length == 4 && (b[0] & 255) == 100 && (b[1] & 0xc0) == 64);
-    }
+    public boolean esLocal() throws IOException { return Confianza.local(InetAddress.getByName(new URL(base).getHost())); }
 
     /** Código HTTP (200: bien; 404: cam-ui ya no conoce esta conexión). */
     public int fotograma(byte[] jpg, long seq, String stats) throws IOException {
@@ -93,7 +44,7 @@ public final class Envio {
     private int post(String ruta, byte[] d, int n, String... cab) throws IOException {
         HttpsURLConnection h = (HttpsURLConnection) new URL(base + ruta + sid).openConnection();
         h.setSSLSocketFactory(ssl);
-        h.setHostnameVerifier(NOMBRE);
+        h.setHostnameVerifier(Confianza.NOMBRE);
         h.setInstanceFollowRedirects(false);
         h.setConnectTimeout(5000);
         h.setReadTimeout(8000);

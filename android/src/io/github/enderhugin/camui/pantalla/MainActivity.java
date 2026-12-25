@@ -3,10 +3,12 @@ package io.github.enderhugin.camui.pantalla;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.graphics.drawable.GradientDrawable;
 import android.media.projection.MediaProjectionConfig;
 import android.media.projection.MediaProjectionManager;
 import android.net.Uri;
@@ -14,51 +16,278 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.view.Gravity;
+import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.util.ArrayList;
+import org.json.JSONObject;
 
-/** Se abre desde la página del móvil de cam-ui con camui://pantalla?b=...&s=...&f=...&n=...&q=... */
+/** La lista de los cam-ui de la red (los conocidos, y los nuevos que se vean), para compartir la pantalla con
+ *  un toque. También se abre desde la página del móvil de cam-ui con
+ *  camui://pantalla?b=...&s=...&f=...&n=...&q=...&k=... (y entonces ese cam-ui queda en la lista). */
 public class MainActivity extends Activity {
     private static final int PERMISOS = 1, PANTALLA = 2;
-    private static Uri enlace;
-    private TextView texto;
-    private Button boton;
+    private static final String APK = "https://enderhugin.github.io/cam-ui/cam-ui-pantalla.apk";
+    private static final int VERDE = 0xff37c871, GRIS = 0xff9a9a9a, TARJETA = 0x22888888;
+
+    private static Uri enlace;            // lo que se comparte, o lo último que se compartió
+    private static boolean deLista;       // ... y si su cam-ui está en la lista (si no, tiene su propio botón)
+    private static Lista lista;
+
+    private TextView texto, titulo;
+    private Button boton, nueva;
+    private LinearLayout filas;
+    private String pintado = "";
+    private int dp;
+    private AlertDialog ventana;
+    private volatile boolean pidiendo;    // hay una pregunta a un cam-ui en marcha
     private final Handler h = new Handler();
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (lista == null) lista = new Lista(getApplicationContext());
+        dp = Math.max(1, Math.round(getResources().getDisplayMetrics().density));
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setGravity(Gravity.CENTER);
-        int p = (int) (24 * getResources().getDisplayMetrics().density);
-        l.setPadding(p, p, p, p);
-        texto = new TextView(this);
-        texto.setTextSize(18);
+        l.setPadding(18 * dp, 24 * dp, 18 * dp, 24 * dp);
+        texto = letras("", 17, 0);
         texto.setGravity(Gravity.CENTER);
+        l.addView(texto, sitio(-1, 0));
         boton = new Button(this);
-        l.addView(texto);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.topMargin = p;
-        l.addView(boton, lp);
+        LinearLayout.LayoutParams lb = sitio(-2, 14);
+        lb.gravity = Gravity.CENTER_HORIZONTAL;
+        l.addView(boton, lb);
+        titulo = letras("", 20, 0);
+        l.addView(titulo, sitio(-1, 18));
+        filas = new LinearLayout(this);
+        filas.setOrientation(LinearLayout.VERTICAL);
+        l.addView(filas, sitio(-1, 0));
+        nueva = accion("Actualizar esta app", v -> web(APK));
+        LinearLayout.LayoutParams ln = sitio(-2, 14);
+        ln.gravity = Gravity.CENTER_HORIZONTAL;
+        l.addView(nueva, ln);
         final SharedPreferences pr = getSharedPreferences("ajustes", MODE_PRIVATE);
         PantallaService.girar = pr.getBoolean("girar", true);
         CheckBox g = new CheckBox(this);
         g.setText("Girar la imagen según cómo sujetes el móvil, aunque la app que enseñas no gire (videollamadas)");
         g.setChecked(PantallaService.girar);
         g.setOnCheckedChangeListener((v, si) -> { PantallaService.girar = si; pr.edit().putBoolean("girar", si).apply(); });
-        LinearLayout.LayoutParams lg = new LinearLayout.LayoutParams(-2, -2);
-        lg.topMargin = p;
-        l.addView(g, lg);
-        setContentView(l);
+        l.addView(g, sitio(-1, 24));
+        ScrollView s = new ScrollView(this);
+        s.addView(l);
+        setContentView(s);
         boton.setOnClickListener(v -> {
             if (PantallaService.activo) startService(new Intent(this, PantallaService.class).setAction("parar"));
             else empezar();
         });
         if (b == null) abrir(getIntent());
     }
+
+    // ---- piezas de la pantalla --
+
+    private LinearLayout.LayoutParams sitio(int ancho, int arriba) {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ancho, -2);
+        p.topMargin = arriba * dp;
+        return p;
+    }
+
+    private TextView letras(String t, int tam, int color) {
+        TextView v = new TextView(this);
+        v.setText(t);
+        v.setTextSize(tam);
+        if (color != 0) v.setTextColor(color);
+        return v;
+    }
+
+    private Button accion(String t, View.OnClickListener q) {
+        Button b = new Button(this);
+        b.setText(t);
+        b.setAllCaps(false);
+        b.setOnClickListener(q);
+        return b;
+    }
+
+    private void aviso(String t) { Toast.makeText(this, t, Toast.LENGTH_LONG).show(); }
+
+    private void web(String u) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(u)).addCategory(Intent.CATEGORY_BROWSABLE)); }
+        catch (Exception e) { aviso("No hay navegador para abrir " + u); }
+    }
+
+    private int version() {
+        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; } catch (Exception e) { return 0; }
+    }
+
+    // ---- la lista --
+
+    private void pintar() {
+        ArrayList<Red.Pc> pcs = new ArrayList<>(lista.ver());
+        // primero los conocidos, y de ellos los encendidos
+        java.util.Collections.sort(pcs, (x, y) -> orden(x) != orden(y) ? orden(x) - orden(y) : x.nombre.compareToIgnoreCase(y.nombre));
+        boolean activo = PantallaService.activo;
+        StringBuilder f = new StringBuilder().append(activo).append(lista.buscando());
+        int app = 0;
+        for (Red.Pc p : pcs) {
+            f.append('|').append(p.id).append(p.nombre).append(p.conocido()).append(lista.encendido(p)).append(p.host);
+            if (lista.encendido(p)) app = Math.max(app, p.app);
+        }
+        try { app = Math.max(app, Integer.parseInt(enlace.getQueryParameter("v"))); } catch (Exception e) { }
+        f.append(app);
+        if (f.toString().equals(pintado)) return; // (si nada cambia no se toca: se podría estar pulsando un botón)
+        pintado = f.toString();
+        nueva.setVisibility(app > version() ? View.VISIBLE : View.GONE);
+        titulo.setText("Los cam-ui de tu red");
+        filas.removeAllViews();
+        for (Red.Pc p : pcs) filas.addView(fila(p, activo), sitio(-1, 12));
+        if (pcs.isEmpty()) filas.addView(letras(lista.buscando() ? "Buscando…"
+            : "No se ve ninguno. En el PC tiene que estar abierto cam-ui (pack 76 o más nuevo) con «Cámara del móvil» activada, "
+              + "y el móvil, en la misma wifi. Sigo buscando.", 15, GRIS), sitio(-1, 12));
+    }
+
+    private int orden(Red.Pc p) { return (p.conocido() ? 0 : 2) + (lista.encendido(p) ? 0 : 1); }
+
+    private View fila(final Red.Pc p, boolean activo) {
+        boolean si = lista.encendido(p);
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(14 * dp, 12 * dp, 14 * dp, 12 * dp);
+        GradientDrawable fondo = new GradientDrawable();
+        fondo.setColor(TARJETA);
+        fondo.setCornerRadius(12 * dp);
+        c.setBackground(fondo);
+        c.addView(letras(p.nombre, 18, 0));
+        c.addView(letras(si ? "● Encendido" + (p.conocido() ? "" : " · " + p.host)
+            : lista.buscando() ? "○ Buscando…" : "○ No responde (cerrado, apagado o en otra red)", 14, si ? VERDE : GRIS), sitio(-1, 2));
+        LinearLayout uno = new LinearLayout(this);
+        if (!p.conocido()) {
+            uno.addView(accion("Conectar", v -> conectar(p)));
+            c.addView(uno, sitio(-1, 6));
+            return c;
+        }
+        if (si && !activo) {
+            uno.addView(accion("Compartir la pantalla", v -> compartir(p)));
+            c.addView(uno, sitio(-1, 6));
+        }
+        LinearLayout dos = new LinearLayout(this);
+        if (si) {
+            dos.addView(accion("Cámara", v -> camara(p)), new LinearLayout.LayoutParams(0, -2, 1));
+            dos.addView(accion("Ver", v -> {
+                if (p.ver > 0) web("http://" + p.host + ":" + p.ver + "/");
+                else aviso("Para verlo desde aquí, enciende «En la red» en ese cam-ui.");
+            }), new LinearLayout.LayoutParams(0, -2, 1));
+        }
+        dos.addView(accion("Olvidar", v -> ventana = new AlertDialog.Builder(this).setTitle("¿Olvidar «" + p.nombre + "»?")
+            .setMessage("Para volver a conectarte habrá que decir otra vez que sí en ese PC.")
+            .setPositiveButton("Olvidarlo", (d, w) -> { lista.olvidar(p.id); pintar(); }).setNegativeButton("Cancelar", null).show()),
+            new LinearLayout.LayoutParams(si ? 0 : -2, -2, si ? 1 : 0));
+        c.addView(dos, sitio(-1, 2));
+        return c;
+    }
+
+    private interface Trabajo { void hacer() throws Exception; }
+
+    /** Pregunta algo a un cam-ui sin parar la pantalla. */
+    private void aparte(final Trabajo t) {
+        if (pidiendo) return;
+        pidiendo = true;
+        new Thread(() -> {
+            try { t.hacer(); }
+            catch (Exception e) {
+                String m = e.getMessage();
+                boolean red = e instanceof java.net.SocketException || e instanceof java.net.SocketTimeoutException || e instanceof javax.net.ssl.SSLException;
+                runOnUiThread(() -> { cerrar(); aviso(red || m == null ? "Ese cam-ui no contesta ahora mismo." : m); });
+            } finally { pidiendo = false; }
+        }, "pedir").start();
+    }
+
+    /** Como sale en la página del móvil, para que sea el mismo en los dos sitios. */
+    private static String movil() { return "Android · " + Build.MODEL; }
+
+    private void cerrar() { if (ventana != null) { try { ventana.dismiss(); } catch (Exception e) { } ventana = null; } }
+
+    /** La primera vez: el mismo código en los dos, y en el PC se dice que sí. */
+    private void conectar(final Red.Pc p) {
+        aparte(() -> {
+            final Red.Pc q = new Red.Pc(); // (la búsqueda sigue: que no cambie a medias)
+            q.id = p.id; q.nombre = p.nombre; q.host = p.host; q.puerto = p.puerto;
+            final Red.Pareja e = new Red.Pareja(q, movil());
+            final boolean[] fuera = new boolean[1];
+            runOnUiThread(() -> {
+                if (isFinishing()) { fuera[0] = true; return; }
+                cerrar();
+                TextView t = letras(e.codigo.substring(0, 3) + " " + e.codigo.substring(3), 40, 0);
+                t.setGravity(Gravity.CENTER);
+                t.setPadding(0, 16 * dp, 0, 8 * dp);
+                ventana = new AlertDialog.Builder(this).setTitle("Di que sí en «" + p.nombre + "»")
+                    .setMessage("En la pantalla de ese PC ha salido una ventana. Si pone este mismo código, pulsa allí «Permitir». Solo hace falta esta vez.")
+                    .setView(t).setNegativeButton("Cancelar", (d, w) -> fuera[0] = true).setCancelable(false).show();
+            });
+            String r = "espera";
+            int fallos = 0;
+            while ("espera".equals(r) && !fuera[0] && !isFinishing()) {
+                Thread.sleep(1000);
+                try { r = e.mirar(); fallos = 0; } catch (java.io.IOException x) { if (++fallos > 5) throw x; }
+            }
+            if (fuera[0] || isFinishing()) return;
+            final String fin = r;
+            if ("si".equals(fin)) lista.recordar(q);
+            runOnUiThread(() -> {
+                cerrar();
+                aviso("si".equals(fin) ? "Conectado con «" + q.nombre + "». Ya no hará falta repetirlo."
+                    : "no".equals(fin) ? "En ese PC han dicho que no." : "No ha contestado nadie en ese PC. Prueba otra vez.");
+                pintar();
+            });
+        });
+    }
+
+    private void sinPermiso(Red.Pc p) {
+        lista.olvidar(p.id);
+        runOnUiThread(() -> { pintar(); aviso("«" + p.nombre + "» ya no se acuerda de este móvil: toca «Conectar» para volver a entrar."); });
+    }
+
+    private void compartir(final Red.Pc p) {
+        aparte(() -> {
+            JSONObject r = Red.conexion(p, movil(), false);
+            if (r == null) { sinPermiso(p); return; }
+            final Uri u = new Uri.Builder().scheme("camui").authority("pantalla").appendQueryParameter("b", p.base())
+                .appendQueryParameter("s", r.getString("sid")).appendQueryParameter("f", r.getString("fp")).appendQueryParameter("c", p.ca)
+                .appendQueryParameter("n", p.nombre).appendQueryParameter("q", "auto").build();
+            runOnUiThread(() -> { enlace = u; deLista = true; PantallaService.aviso = ""; empezar(); });
+        });
+    }
+
+    private void camara(final Red.Pc p) {
+        aparte(() -> {
+            JSONObject r = Red.conexion(p, movil(), true);
+            if (r == null) { sinPermiso(p); return; }
+            final String u = p.base() + r.getString("path");
+            runOnUiThread(() -> web(u));
+        });
+    }
+
+    /** Un enlace de la página de cam-ui, ya aceptado: ese móvil ya tiene permiso, así que se recuerda. */
+    private void recordar(final Uri u) {
+        final String k = u.getQueryParameter("k");
+        if (k == null || !k.matches("[A-Za-z0-9_-]{16,64}")) return;
+        new Thread(() -> {
+            try {
+                Uri b = Uri.parse(u.getQueryParameter("b"));
+                Red.Pc p = new Red.Pc();
+                p.host = b.getHost();
+                p.puerto = b.getPort() > 0 ? b.getPort() : 443;
+                Red.saludar(p, u.getQueryParameter("f"), 6000);
+                p.clave = k;
+                lista.recordar(p);
+                deLista = true;
+            } catch (Exception e) { android.util.Log.i("camui", "recordar: " + e); }
+        }, "recordar").start();
+    }
+
+    // ---- compartir --
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); abrir(i); }
 
@@ -67,6 +296,7 @@ public class MainActivity extends Activity {
         // (si se reabre desde «recientes», Android repite el enlace de la otra vez: no se empieza solo)
         if (u == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
         enlace = u;
+        deLista = false;
         PantallaService.aviso = "";
         empezar();
     }
@@ -97,36 +327,32 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int r, int res, Intent d) {
         if (r != PANTALLA) return;
-        if (res != RESULT_OK || d == null) { PantallaService.aviso = "No se ha compartido la pantalla."; return; }
+        if (res != RESULT_OK || d == null || enlace == null) { PantallaService.aviso = "No se ha compartido la pantalla."; return; }
+        if (!deLista) recordar(enlace);
         Intent s = new Intent(this, PantallaService.class).setData(enlace).putExtra("res", res).putExtra("datos", d);
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s);
         PantallaService.aviso = "Conectando…";
     }
 
-    private boolean nueva() {
-        try {
-            return enlace != null && Integer.parseInt(enlace.getQueryParameter("v")) > getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
-        } catch (Exception e) { return false; }
-    }
-
     private final Runnable mirar = new Runnable() {
         public void run() {
+            boolean activo = PantallaService.activo;
             String n = enlace == null ? null : enlace.getQueryParameter("n");
-            String t = (PantallaService.activo
+            String t = activo
                 ? "Compartiendo la pantalla con " + (n == null ? "cam-ui" : n) + ".\n\n" + PantallaService.estado
                     + "\n\nYa puedes ir a la app que quieras enseñar."
-                : (PantallaService.aviso.isEmpty() ? "" : PantallaService.aviso + "\n\n")
-                    + (enlace != null ? "" : "Para compartir la pantalla de este móvil, abre en el navegador la página de cam-ui "
-                        + "(la del código QR) y toca «Compartir la pantalla»."));
-            if (nueva()) t += "\n\nHay una versión nueva de esta app: descárgala en la página de cam-ui.";
+                : PantallaService.aviso;
             if (!t.contentEquals(texto.getText())) texto.setText(t);
-            String b = PantallaService.activo ? "Detener" : "Compartir la pantalla";
+            texto.setVisibility(t.isEmpty() ? View.GONE : View.VISIBLE);
+            String b = activo ? "Detener" : "Compartir la pantalla";
             if (!b.contentEquals(boton.getText())) boton.setText(b);
-            boton.setVisibility(PantallaService.activo || enlace != null ? 0 : 8);
+            boton.setVisibility(activo || (enlace != null && !deLista) ? View.VISIBLE : View.GONE);
+            pintar();
             h.postDelayed(this, 500);
         }
     };
 
-    @Override protected void onResume() { super.onResume(); h.post(mirar); }
-    @Override protected void onPause() { h.removeCallbacks(mirar); super.onPause(); }
+    @Override protected void onResume() { super.onResume(); lista.buscar(true); h.post(mirar); }
+    @Override protected void onPause() { h.removeCallbacks(mirar); lista.buscar(false); super.onPause(); }
+    @Override protected void onDestroy() { cerrar(); super.onDestroy(); }
 }
