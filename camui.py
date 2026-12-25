@@ -19185,6 +19185,11 @@ class CamApp:
         t = self.phonecam.took(sid) if sid else None
         return src, None if t is None else t + SYNC_SCREEN_GRAB_S
 
+    def _screen_gone(self, sid):
+        """¿Ha dejado ese móvil de mandar su pantalla? (Quieta, manda una imagen por segundo.)"""
+        it = self.phonecam.latest(sid)
+        return it is None or not it[1] or time.time() - it[2] > 6.0
+
     def _sync_painters(self, s):
         """Al empezar a grabar la prueba: pone a pintar la claqueta en las pantallas que se puede, y
         apunta en s["auto"] las que se miden solas (y en s["painters"], para pararlas)."""
@@ -19207,6 +19212,10 @@ class CamApp:
                 s["painters"].append(pt)
                 pt.start()
                 log.info("sincronizar: «%s» es una pantalla: se mide sola (tarda %.0f ms)", lab, took * 1000)
+            elif sid and self._screen_gone(sid):
+                s["blind"].add(lab)
+                s.setdefault("gone", set()).add(lab)
+                log.info("sincronizar: «%s» no está llegando ahora mismo: no se mide", lab)
             else:
                 ip = self.phonecam.session_ip(sid) if sid else None
                 if ip and ip != "airplay" and b.ip:
@@ -19562,6 +19571,9 @@ class CamApp:
                     lab, what, "pantalla: calculado con los relojes, ±50 ms" if auto.get(lab) is not None
                     else "vista " + seen(r), new[lab]))
             elif lab in screens:
+                if lab in (s.get("gone") or ()):
+                    lines.append("• «{0}»: no estaba llegando: compártela otra vez desde ese móvil y repite.".format(lab))
+                    continue
                 lines.append("• «{0}»: es una pantalla y no se sabe cuánto tarda: sin medir (sigue "
                              "como estaba respecto al sonido: Retardo {1} ms). Para medirla, enseña la "
                              "claqueta desde ese mismo aparato.".format(lab, new[lab]))
@@ -19756,7 +19768,7 @@ class CamApp:
                 done(res)
                 self._refresh_buttons()
             if (self.previewing or self.recording) and not self.busy and (
-                    not self.eng.is_running() or (self.recording and self.eng.disk_full)):
+                    not self.eng.is_running() or (self.recording and getattr(self.eng, "disk_full", False))):
                 # (con el disco lleno, el ffmpeg nuevo deja de grabar pero sigue con la vista previa)
                 self._on_died()
             elif (self.previewing and not self.busy and not self._stuck_warned and
@@ -19892,7 +19904,7 @@ class CamApp:
 
     def _disk_full(self, folder):
         """Si ffmpeg se ha parado porque el disco está lleno, dicho en claro; si no, ""."""
-        if not self.eng.disk_full:
+        if not getattr(self.eng, "disk_full", False):
             return ""
         return "El disco {0} está lleno (quedan {1} MB).".format(disk_name(folder), max(0, disk_free(folder) >> 20))
 

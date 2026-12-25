@@ -6,6 +6,9 @@
   - Desde Android 12: con «Dar permiso para actualizarse sola» (una vez), se instala sin preguntar, y solo cuando
     no estás usando la app ni compartiendo. Se puede apagar en la propia app.
   - En Android 7 a 11 avisa, y Android pide confirmarlo.
+- **La pantalla del móvil llega con menos retraso**: Android dormía la wifi entre imagen e imagen, y cada una
+  esperaba 100 ms o más. La app le pide que no lo haga mientras compartes. Y con la pantalla del todo quieta al
+  empezar, en Android 14 podía quedarse en «Conectando…»: ya no.
 - **«↻ Refrescar» en la app**: además de preguntar a toda la red a la vez, mira los aparatos uno a uno. Encuentra
   los PC a los que el router no deja contestar, y dice si un cam-ui es antiguo y hay que actualizarlo.
 - **«Añadir a mano»**: el nombre o la IP del PC, si no sale solo.
@@ -18,6 +21,7 @@
   - usa otra carpeta con sitio, y si no la hay lo dice antes de empezar, con el disco y lo que queda;
   - si aun así se corta, se queda con lo que ya estaba medido, y dice por qué;
   - el móvil que hace de claqueta deja de parpadear cuando el PC se para (seguía él solo).
+- «Sincronizar» dice cuándo una pantalla no se ha medido porque ese móvil no estaba compartiendo en ese momento.
 - Grabando, avisa cuando quedan menos de 500 MB en el disco; y si se llena, lo dice claro.
 - **La versión, a la vista en todas partes**: en el título de la ventana y en la barra de abajo de cam-ui, en el
   icono de la bandeja, en las páginas del móvil y de «En la red», en la app (la suya y la de cada PC), en la web

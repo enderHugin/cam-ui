@@ -133,6 +133,7 @@ public class PantallaService extends Service {
         malos.set(0); buenos.set(0); enviando.set(0);
         msEnvio = msHacer = 0;
         mirarPostura();
+        wifiDespierta(true);
         envios = Executors.newFixedThreadPool(A_LA_VEZ);
         hilo = new HandlerThread("pantalla");
         hilo.start();
@@ -344,8 +345,31 @@ public class PantallaService extends Service {
         }, "sonido").start();
     }
 
+    private android.net.wifi.WifiManager.WifiLock[] wifi;
+
+    /** Para ahorrar, Android duerme la wifi entre envío y envío, y cada imagen espera a que despierte: 100 ms o
+     *  más, aunque pese poco (visto en un registro real: 15 KB, 150 ms). Mientras se comparte, despierta. */
+    @SuppressWarnings("deprecation")
+    private void wifiDespierta(boolean si) {
+        try {
+            if (wifi == null && si) {
+                android.net.wifi.WifiManager w = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+                // (según el Android vale uno u otro; el que no, no hace nada)
+                wifi = Build.VERSION.SDK_INT >= 29
+                    ? new android.net.wifi.WifiManager.WifiLock[] { w.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "cam-ui rápido"),
+                        w.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "cam-ui") }
+                    : new android.net.wifi.WifiManager.WifiLock[] { w.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "cam-ui") };
+                for (android.net.wifi.WifiManager.WifiLock l : wifi) { l.setReferenceCounted(false); l.acquire(); }
+            } else if (wifi != null && !si) {
+                for (android.net.wifi.WifiManager.WifiLock l : wifi) if (l.isHeld()) l.release();
+                wifi = null;
+            }
+        } catch (Exception e) { Log.w(T, "wifi despierta", e); }
+    }
+
     private synchronized void soltar() {
         activo = false;
+        wifiDespierta(false);
         if (postura != null) { postura.disable(); postura = null; }
         MediaProjection p = proyeccion;
         proyeccion = null;
