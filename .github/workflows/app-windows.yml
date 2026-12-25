@@ -15,6 +15,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: choco install ffmpeg -y --no-progress | Select-Object -Last 3
       - run: pip install -q -r requirements.txt cryptography
       - run: python -u tests/ui_app_red.py
         env:
