@@ -298,7 +298,7 @@ try:
           " s de empezar a verlo); «Lejos», sin ✓ OK")
 
     # 6) flojas: con lo visto en directo
-    WEAK = {0: 16, 4: 14}                              # Cam1 (30 fps), Cam5 (10)
+    WEAK = {0: 16, 5: 16}                              # Cam1 y Cam6 (30 fps)
     rec3 = os.path.join(TMP, "flojas.mkv")
     make(rec3, secs, amp=[WEAK.get(c, 225) for c in range(8)], noise=8)
     plain = camui.analyze_sync(rec3, TILES, W, H, LABELS, nbits=NBITS)
