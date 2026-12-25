@@ -109,6 +109,7 @@ public class MainActivity extends Activity {
         setContentView(s);
         boton.setOnClickListener(v -> {
             if (PantallaService.activo) startService(new Intent(this, PantallaService.class).setAction("parar"));
+            else if (PantallaService.pendiente(this) != null) seguir();
             else empezar();
         });
         if (b == null) abrir(getIntent());
@@ -349,10 +350,23 @@ public class MainActivity extends Activity {
 
     @Override protected void onNewIntent(Intent i) { super.onNewIntent(i); abrir(i); }
 
+    /** Lo que se cortó (se apagó la pantalla, se fue la wifi…): otra vez con el mismo PC. */
+    private void seguir() {
+        Uri u = PantallaService.pendiente(this);
+        if (u == null || PantallaService.activo) return;
+        for (Red.Pc p : lista.ver())
+            if (p.conocido() && (p.ca.equals(u.getQueryParameter("c")) || p.base().equals(u.getQueryParameter("b")))) { compartir(p); return; }
+        enlace = u;
+        deLista = false;
+        empezar();
+    }
+
     private void abrir(Intent i) {
         Uri u = i == null ? null : i.getData();
         // (si se reabre desde «recientes», Android repite el enlace de la otra vez: no se empieza solo)
-        if (u == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+        if ("seguir".equals(i.getAction())) { seguir(); return; }
+        if (u == null) return;
         enlace = u;
         deLista = false;
         PantallaService.aviso = "";
@@ -405,9 +419,11 @@ public class MainActivity extends Activity {
                 : PantallaService.aviso;
             if (!t.contentEquals(texto.getText())) texto.setText(t);
             texto.setVisibility(t.isEmpty() ? View.GONE : View.VISIBLE);
-            String b = activo ? "Detener" : "Compartir la pantalla";
+            Uri antes = activo ? null : PantallaService.pendiente(MainActivity.this);
+            String b = activo ? "Detener" : antes != null
+                ? "Seguir compartiendo" + (antes.getQueryParameter("n") == null ? "" : " con " + antes.getQueryParameter("n")) : "Compartir la pantalla";
             if (!b.contentEquals(boton.getText())) boton.setText(b);
-            boton.setVisibility(activo || (enlace != null && !deLista) ? View.VISIBLE : View.GONE);
+            boton.setVisibility(activo || antes != null || (enlace != null && !deLista) ? View.VISIBLE : View.GONE);
             pintar();
             h.postDelayed(this, 500);
         }

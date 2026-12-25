@@ -6951,8 +6951,13 @@ class PhoneCamHub:
         cutoff = time.time() - PHONECAM_SESSION_MAX_AGE
         with self._lk:
             dead = [sid for sid, s in self._sessions.items() if s["ts"] and s["ts"] < cutoff]
+        # (pack 78) la pantalla de un móvil que sigue en el mosaico, no: quizá solo se ha apagado, o ha
+        # salido un rato de la wifi. Si se olvidara, al volver se le diría que esa conexión ya no existe.
+        dead = [sid for sid in dead if not (self.is_screen(sid) and self.in_use(sid))]
+        with self._lk:
             for sid in dead:
-                del self._sessions[sid]
+                if sid in self._sessions and self._sessions[sid]["ts"] < cutoff:
+                    del self._sessions[sid]
 
 
 # (pack 70) «Duplicar pantalla» del iPhone/iPad (AirPlay): el que se hace pasar por un Apple TV es

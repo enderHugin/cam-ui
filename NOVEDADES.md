@@ -9,6 +9,12 @@
 - **La pantalla del móvil llega con menos retraso**: Android dormía la wifi entre imagen e imagen, y cada una
   esperaba 100 ms o más. La app le pide que no lo haga mientras compartes. Y con la pantalla del todo quieta al
   empezar, en Android 14 podía quedarse en «Conectando…»: ya no.
+- **El móvil ya no se apaga solo mientras comparte la pantalla.** Al apagarse por ahorro se cortaba, y al
+  encenderlo había que empezar de nuevo. Ahora solo baja el brillo.
+  - Si lo apagas con el botón, al encenderlo sigue donde estaba. Los Android más nuevos lo cortan ellos y obligan a
+    decir otra vez que sí: sale un aviso, «Toca para seguir compartiendo la pantalla».
+  - Si algo cierra la app a medias, al abrirla sale «Seguir compartiendo con (tu PC)».
+  - cam-ui olvidaba la conexión a los dos minutos sin noticias del móvil; mientras su casilla siga puesta, ya no.
 - **«↻ Refrescar» en la app**: además de preguntar a toda la red a la vez, mira los aparatos uno a uno. Encuentra
   los PC a los que el router no deja contestar, y dice si un cam-ui es antiguo y hay que actualizarlo.
 - **«Añadir a mano»**: el nombre o la IP del PC, si no sale solo.

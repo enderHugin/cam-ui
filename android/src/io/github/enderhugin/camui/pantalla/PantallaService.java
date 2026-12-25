@@ -4,6 +4,8 @@ package io.github.enderhugin.camui.pantalla;
 import android.Manifest;
 import android.annotation.TargetApi;
 import android.app.Activity;
+import android.app.KeyguardManager;
+import android.os.PowerManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -75,6 +77,7 @@ public class PantallaService extends Service {
     private volatile long tBueno;
     private volatile int msEnvio;
     private volatile boolean sonando;
+    private Uri esteEnlace;
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -83,7 +86,7 @@ public class PantallaService extends Service {
         enPrimerPlano();
         soltar(); // (si ya se estaba compartiendo: se empieza de nuevo con el enlace nuevo)
         try {
-            Uri u = i.getData();
+            Uri u = esteEnlace = i.getData();
             envio = new Envio(u.getQueryParameter("b"), u.getQueryParameter("s"), u.getQueryParameter("f"), u.getQueryParameter("c"));
             String q = u.getQueryParameter("q");
             auto = true;
@@ -119,9 +122,16 @@ public class PantallaService extends Service {
     private void empezar() {
         final MediaProjection esta = proyeccion;
         proyeccion.registerCallback(new MediaProjection.Callback() {
-            @Override public void onStop() { if (proyeccion == esta) parar("Se ha dejado de compartir."); }
+            @Override public void onStop() {
+                if (proyeccion != esta) return;
+                if (apagada()) cortada("Se cortó al apagarse la pantalla del móvil."); // (Android 15 y otros la cortan ellos)
+                else parar("Se ha dejado de compartir.");
+            }
         }, ui);
         activo = true;
+        ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel(2);
+        pendiente(this, esteEnlace); // (si algo mata la app a medias, al abrirla se ofrece seguir)
+        luz(true);
         estado = "Conectando…";
         aviso = "";
         tBueno = tNivel = SystemClock.elapsedRealtime();
@@ -236,7 +246,7 @@ public class PantallaService extends Service {
 
     private void copiar(long t) {
         // (diez minutos: si se cierra cam-ui y se vuelve a abrir, sigue solo)
-        if (t - tBueno > 600000) { ui.post(() -> parar("Se perdió la conexión con cam-ui.")); return; }
+        if (t - tBueno > 600000) { ui.post(() -> cortada("Se perdió la conexión con cam-ui.")); return; }
         // ¿ha girado? No todos los móviles avisan (o no a un servicio): se mira, que no cuesta nada
         if (t - tGiro > 250) { tGiro = t; ajustar(); }
         empujar(t);
@@ -294,7 +304,7 @@ public class PantallaService extends Service {
                     estado = sonando ? "✅ Llega la imagen y el sonido." : "✅ Llega la imagen (sin sonido).";
                 } else if (c != 404) { tFallo = SystemClock.elapsedRealtime(); estado = "⚠️ cam-ui se está cerrando o abriendo…";
                 } else if (malos.incrementAndGet() <= 20) tFallo = SystemClock.elapsedRealtime(); // uno por segundo: puede estar volviendo a abrirse
-                else ui.post(() -> parar("cam-ui ha cerrado esta conexión. Vuelve a tocar «Compartir la pantalla»."));
+                else ui.post(() -> cortada("cam-ui ha cerrado esta conexión."));
             } catch (Exception x) { tFallo = SystemClock.elapsedRealtime(); estado = "⚠️ Sin conexión con cam-ui ahora mismo…"; Log.i(T, "envio: " + x); }
             finally { enviando.decrementAndGet(); }
         });
@@ -356,7 +366,7 @@ public class PantallaService extends Service {
                 android.net.wifi.WifiManager w = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
                 // (según el Android vale uno u otro; el que no, no hace nada)
                 wifi = Build.VERSION.SDK_INT >= 29
-                    ? new android.net.wifi.WifiManager.WifiLock[] { w.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "cam-ui rápido"),
+                    ? new android.net.wifi.WifiManager.WifiLock[] { w.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "cam-ui rapido"),
                         w.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "cam-ui") }
                     : new android.net.wifi.WifiManager.WifiLock[] { w.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "cam-ui") };
                 for (android.net.wifi.WifiManager.WifiLock l : wifi) { l.setReferenceCounted(false); l.acquire(); }
@@ -367,9 +377,64 @@ public class PantallaService extends Service {
         } catch (Exception e) { Log.w(T, "wifi despierta", e); }
     }
 
+    private PowerManager.WakeLock[] luz;
+
+    /** Con la pantalla apagada no hay nada que compartir, y muchos Android cortan. Mientras se comparte no se
+     *  apaga sola por ahorro (sí baja el brillo); y si se apaga con el botón, la app no se duerme. */
+    @SuppressWarnings("deprecation")
+    private void luz(boolean si) {
+        try {
+            if (luz == null && si) {
+                PowerManager m = (PowerManager) getSystemService(POWER_SERVICE);
+                luz = new PowerManager.WakeLock[] { m.newWakeLock(PowerManager.SCREEN_DIM_WAKE_LOCK, "camui:pantalla"),
+                    m.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "camui:compartir") };
+                for (PowerManager.WakeLock l : luz) { l.setReferenceCounted(false); l.acquire(); }
+            } else if (luz != null && !si) {
+                for (PowerManager.WakeLock l : luz) if (l.isHeld()) l.release();
+                luz = null;
+            }
+        } catch (Exception e) { Log.w(T, "luz", e); }
+    }
+
+    private boolean apagada() {
+        return !((PowerManager) getSystemService(POWER_SERVICE)).isInteractive()
+            || ((KeyguardManager) getSystemService(KEYGUARD_SERVICE)).isKeyguardLocked();
+    }
+
+    // ---- lo que se estaba compartiendo cuando se cortó sin querer: se ofrece seguir --
+
+    /** El enlace de lo que quedó a medias, o null. */
+    static Uri pendiente(Context c) {
+        String u = c.getSharedPreferences("ajustes", MODE_PRIVATE).getString("pendiente", "");
+        return u.isEmpty() ? null : Uri.parse(u);
+    }
+
+    static void pendiente(Context c, Uri u) {
+        c.getSharedPreferences("ajustes", MODE_PRIVATE).edit().putString("pendiente", u == null ? "" : u.toString()).apply();
+    }
+
+    /** Se ha cortado sin que nadie lo pidiera. Android no deja volver solo (hay que decirle que sí otra vez):
+     *  queda un aviso, y un botón en la app. */
+    private void cortada(String por) {
+        final Uri u = esteEnlace;
+        parar(por);
+        pendiente(this, u);
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        Notification.Builder b;
+        if (Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(new NotificationChannel("cortada", "Volver a compartir", NotificationManager.IMPORTANCE_HIGH));
+            b = new Notification.Builder(this, "cortada");
+        } else b = new Notification.Builder(this).setPriority(Notification.PRIORITY_HIGH);
+        PendingIntent abrir = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class).setAction("seguir")
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE);
+        nm.notify(2, b.setSmallIcon(android.R.drawable.presence_video_online).setContentTitle("Toca para seguir compartiendo la pantalla")
+            .setContentText(por).setContentIntent(abrir).setAutoCancel(true).setVisibility(Notification.VISIBILITY_PUBLIC).build());
+    }
+
     private synchronized void soltar() {
         activo = false;
         wifiDespierta(false);
+        luz(false);
         if (postura != null) { postura.disable(); postura = null; }
         MediaProjection p = proyeccion;
         proyeccion = null;
@@ -384,6 +449,7 @@ public class PantallaService extends Service {
 
     private void parar(String por) {
         soltar();
+        pendiente(this, null);
         aviso = por;
         Actualizar.alSalir(this);
         stopForeground(true);

@@ -8,6 +8,7 @@ Java. La app entera se prueba en emuladores, en GitHub (android/prueba_emulador.
 2) «Conectar»: el mismo código en los dos lados; al pulsar «Permitir», el móvil queda en la lista de Ajustes;
 3) con eso pide su conexión y manda la pantalla, que aparece sola en el mosaico; si vuelve a pedirla, es la
    misma casilla; si se quitó, otra con el mismo nombre; y para la cámara, la página ya autorizada;
+   3b) un móvil apagado diez minutos sigue teniendo su conexión al volver (si su casilla sigue puesta);
 4) cam-ui se cierra y se abre con otro certificado (otra IP): se sigue fiando, sin emparejar de nuevo; de otro
    cam-ui en la misma dirección, no;
 5) olvidado en Ajustes: ya no entra. «No permitir»: tampoco, ni puede insistir enseguida;
@@ -260,6 +261,21 @@ try:
     assert len(hub.list_devices()) == 1
     print("3) manda su pantalla y sale «{0}»; otra vez, la misma casilla; quitada, otra igual; y la página de la "
           "cámara entra ya autorizada OK".format(lab))
+
+    # 3b) el móvil se apaga (o sale de la wifi) diez minutos y vuelve: su conexión sigue valiendo
+    old = time.time() - 600
+    with hub._lk:
+        hub._sessions[sids[2]]["ts"] = old
+    hub.drop_stale()
+    assert hub.latest(sids[2]) is not None, "se ha olvidado una pantalla que sigue en el mosaico"
+    with open(JPG, "rb") as f:
+        assert hub.feed(sids[2], f.read(), "enc=10;post=20;w=480;h=1040;n=3;scr=1;app=1", "cam-ui-pantalla", 1 << 50)
+    app.order.remove(lab)                       # quitada del mosaico, sí se olvida
+    with hub._lk:
+        hub._sessions[sids[2]]["ts"] = old
+    hub.drop_stale()
+    assert hub.latest(sids[2]) is None
+    print("3b) apagado diez minutos, su conexión sigue valiendo al volver; si se quitó la casilla, no OK")
 
     # 8) (la app entra con lo que lleva el enlace: la huella y el secreto; se queda con la CA)
     json.dump({"host": "127.0.0.1", "puerto": hub.port}, open(os.path.join(HOME, "pc2.json"), "w"))

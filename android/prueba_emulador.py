@@ -271,6 +271,42 @@ try:
     assert hub._new_cam_q, "no se vuelve a añadir"
     print("4c) cam-ui se cierra y se abre otra vez: el móvil sigue solo OK")
 
+    # el móvil no se apaga solo mientras comparte
+    awake = lambda: "mWakefulness=Awake" in adb("shell", "dumpsys", "power")
+    adb("shell", "settings", "put", "global", "stay_on_while_plugged_in", "0")
+    adb("shell", "settings", "put", "system", "screen_off_timeout", "5000")
+    n = hub.latest(s2)[1]
+    time.sleep(25)
+    assert awake() and hub.latest(s2)[1] > n + 10, (awake(), hub.latest(s2)[1] - n)
+    print("4d) con el apagado automático a los 5 s, a los 25 s sigue encendido y mandando OK")
+    adb("shell", "input", "keyevent", "223")     # se apaga con el botón, y se enciende un rato después
+    time.sleep(3)
+    n = hub.latest(s2)[1]
+    time.sleep(12)
+    print("   apagado con el botón: sigue mandando" if hub.latest(s2)[1] > n + 5 else "   apagado con el botón: no manda")
+    assert not awake()
+    adb("shell", "input", "keyevent", "224")
+    adb("shell", "wm", "dismiss-keyguard")
+    time.sleep(3)
+    n = hub.latest(s2)[1]
+    if until(lambda: hub.latest(s2)[1] > n + 5, 15):
+        adb("shell", "am", "start", "-a", "android.settings.SETTINGS")
+        time.sleep(5)
+        assert like(shot("4e_adb"), frame()) < 15, like(shot("4e_adb"), frame())
+        how = "sigue solo"
+    else:                                        # Android 15 (los nuevos) y 16 lo cortan ellos
+        adb("shell", "cmd", "statusbar", "expand-notifications")
+        time.sleep(2)
+        shot("4e_aviso")
+        had = set(hub._sessions)
+        assert tap("Toca para seguir compartiendo la pantalla"), texts()
+        new = lambda: [k for k in hub._sessions if k not in had and hub.latest(k)[1] > 5]
+        accept(new)
+        assert until(new, 30), texts()
+        s2 = new()[0]
+        how = "Android lo corta, y con tocar el aviso y decir que sí sigue"
+    print("4e) apagado con el botón y encendido: {0} OK".format(how))
+
     adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
     assert tap("Detener"), "sin botón Detener"
     time.sleep(8)                                # (alguna imagen puede ir de camino)
@@ -281,7 +317,28 @@ try:
     w = adb("shell", "dumpsys", "wifi")
     print("   wifi despierta mientras se compartía:", held, "| ahora:", "WifiLock{cam-ui" in w)
     assert held and "WifiLock{cam-ui" not in w, [x for x in w.splitlines() if "ocks held" in x or "WifiLock{" in x]
-    print("5) «Detener» deja de compartir OK")
+    assert "Seguir compartiendo" not in " ".join(texts()), texts()
+    assert until(lambda: not awake(), 40), "ya sin compartir, el móvil no se apaga"
+    adb("shell", "input", "keyevent", "224")
+    adb("shell", "wm", "dismiss-keyguard")
+    adb("shell", "settings", "put", "system", "screen_off_timeout", "1800000")
+    time.sleep(2)
+    print("5) «Detener» deja de compartir (y el móvil vuelve a poder apagarse) OK")
+
+    # si algo cierra la app a medias, al abrirla se ofrece seguir
+    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+    sid5 = from_list("5b")
+    n5 = hub.latest(sid5)[1]
+    adb("shell", "am", "force-stop", PKG)
+    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+    had = set(hub._sessions)
+    assert tap("Seguir compartiendo con .*?"), texts()
+    new = lambda: [k for k in hub._sessions if (k not in had and hub.latest(k)[1] > 5) or
+                   (k == sid5 and hub.latest(k)[1] > n5 + 8)]
+    accept(new)
+    assert until(new, 30), texts()
+    stop_share()
+    print("5b) cerrada a medias: al abrirla, «Seguir compartiendo con …» sigue OK")
 
     me = lan.app()["name"]
     ok = lambda: (lambda t: me in t and "● Encendido · pack {0}".format(camui.APP_PACK) in t and "Compartir la pantalla" in t)(texts())
