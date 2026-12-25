@@ -30,6 +30,8 @@ tests/_*.mkv
 !site/
 !site/**
 !site/fonts/*.woff2
+!windows/
+!windows/**
 !android/
 !android/**
 android/__pycache__/

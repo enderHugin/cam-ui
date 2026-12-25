@@ -1,0 +1,76 @@
+cam-ui.patch
+Cambios de cam-ui sobre UxPlay (GPLv3, https://github.com/FDH2/UxPlay), para Windows:
+1) se cierra limpio, despidiendose de la red, cuando se cierra su entrada (UXPLAY_QUIT_ON_STDIN_EOF);
+2) si todos los adaptadores con salida son virtuales, se anuncia por uno de ellos en vez de por ninguno.
+
+diff --git a/lib/mdnsd/mdnsd.c b/lib/mdnsd/mdnsd.c
+index 97a1ba6..5549039 100644
+--- a/lib/mdnsd/mdnsd.c
++++ b/lib/mdnsd/mdnsd.c
+@@ -368,16 +368,19 @@ static uint32_t mdns_get_default_ipv4(void)
+     }
+     
+     if (dwRetVal == NO_ERROR) {
++        /* cam-ui: if every adapter with a gateway is virtual (a virtual machine, or a Hyper-V
++         * external switch that took over the real card), use that one instead of none */
++        for (int any = 0; any < 2 && !addr; any++) {
+         PIP_ADAPTER_ADDRESSES pCurr = pAddresses;
+         while (pCurr) {
+             // Precise target filters to bypass the Hyper-V virtual adapter loopback capture
+             if (pCurr->OperStatus == IfOperStatusUp && 
+                 pCurr->IfType != IF_TYPE_SOFTWARE_LOOPBACK &&
+-                pCurr->FirstGatewayAddress != NULL && 
++                pCurr->FirstGatewayAddress != NULL && (any || (
+                 wcsstr(pCurr->Description, L"Hyper-V") == NULL &&
+                 wcsstr(pCurr->Description, L"Virtual") == NULL &&
+                 wcsstr(pCurr->Description, L"WSL") == NULL &&
+-                wcsstr(pCurr->Description, L"vEthernet") == NULL) {
++                wcsstr(pCurr->Description, L"vEthernet") == NULL))) {
+                 
+                 if (pCurr->FirstUnicastAddress != NULL) {
+                     struct sockaddr_in *sockaddr_ipv4 = (struct sockaddr_in *)pCurr->FirstUnicastAddress->Address.lpSockaddr;
+@@ -387,6 +390,7 @@ static uint32_t mdns_get_default_ipv4(void)
+             }
+             pCurr = pCurr->Next;
+         }
++        }
+     }
+     free(pAddresses);
+ #else    
+diff --git a/uxplay.cpp b/uxplay.cpp
+index 86e84cc..1304292 100644
+--- a/uxplay.cpp
++++ b/uxplay.cpp
+@@ -711,6 +711,22 @@ static gboolean handle_signal(gpointer data) {
+     return G_SOURCE_REMOVE;
+ }
+ 
++/* cam-ui: started with a pipe as stdin; when it closes (cam-ui says so, or is gone), leave
++ * cleanly, saying goodbye to the network */
++static DWORD WINAPI wait_stdin_eof(LPVOID) {
++    char c;
++    DWORD n;
++    HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
++    while (ReadFile(in, &c, 1, &n, NULL) && n > 0) { }
++    while (true) {
++        if (gmainloop) {
++            g_idle_add(handle_signal, NULL);
++        }
++        Sleep(200);
++    }
++    return 0;
++}
++
+ static BOOL WINAPI CtrlHandler(DWORD signal) {
+     switch (signal) {
+     case CTRL_C_EVENT:
+@@ -3438,6 +3454,9 @@ int main (int argc, char *argv[]) {
+         LOGE("Could not set control handler");
+         exit(1);
+     }
++    if (getenv("UXPLAY_QUIT_ON_STDIN_EOF")) {
++        CreateThread(NULL, 0, wait_stdin_eof, NULL, 0, NULL);
++    }
+ #else
+     signal(SIGINT, CtrlHandler);
+     signal(SIGTERM, CtrlHandler);

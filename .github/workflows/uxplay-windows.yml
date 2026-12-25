@@ -1,0 +1,65 @@
+# uxplay-windows.yml
+# «Duplicar pantalla» del iPhone y el iPad en Windows: construye UxPlay (windows/uxplay/construir.sh) y prueba
+# en otro Windows, limpio, que arranca y que recibe a un iPhone de mentira. No publica nada: el zip se
+# descarga de aquí y se pone en site/.
+name: Duplicar pantalla (Windows)
+on:
+  push:
+    paths: ["windows/uxplay/**", ".github/workflows/uxplay-windows.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  construir:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git zip make diffutils nasm
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-libplist mingw-w64-ucrt-x86_64-openssl
+            mingw-w64-ucrt-x86_64-gstreamer mingw-w64-ucrt-x86_64-gst-plugins-base
+            mingw-w64-ucrt-x86_64-gst-plugins-good mingw-w64-ucrt-x86_64-gst-plugins-bad
+            mingw-w64-ucrt-x86_64-gst-libav mingw-w64-ucrt-x86_64-ffmpeg
+      - run: bash windows/uxplay/construir.sh salida
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uxplay-windows
+          path: salida/uxplay-windows.zip
+  arranca:
+    needs: construir
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: uxplay-windows
+      - name: En un Windows limpio, sin MSYS2 a mano
+        shell: pwsh
+        run: |
+          Expand-Archive uxplay-windows.zip -DestinationPath .
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:GST_PLUGIN_PATH = "$PWD\uxplay\gst"; $env:GST_PLUGIN_SYSTEM_PATH = ''; $env:GST_REGISTRY = "$PWD\reg.bin"
+          $env:GST_PLUGIN_SCANNER = "$PWD\uxplay\gst-plugin-scanner.exe"
+          & .\uxplay\uxplay.exe -h | Select-Object -First 3
+          $env:UXPLAY_QUIT_ON_STDIN_EOF = '1'
+          $i = New-Object System.Diagnostics.ProcessStartInfo "$PWD\uxplay\uxplay.exe", '-n "cam-ui (prueba)" -nh -p 35000 -avdec -d'
+          $i.UseShellExecute = $false; $i.RedirectStandardInput = $true; $i.RedirectStandardOutput = $true; $i.RedirectStandardError = $true
+          $p = [System.Diagnostics.Process]::Start($i)
+          $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+          Start-Sleep 8
+          if ($p.HasExited) { $o.Result; $e.Result; throw "se ha cerrado: $($p.ExitCode)" }
+          $p.StandardInput.Close()
+          if (-not $p.WaitForExit(6000)) { $p.Kill(); $o.Result; throw 'no se cierra al cerrarle la entrada' }
+          $o.Result; $e.Result
+          "sale con $($p.ExitCode)"
+          if ($o.Result -notmatch 'Initialized server') { throw 'no llega a ponerse en marcha' }
