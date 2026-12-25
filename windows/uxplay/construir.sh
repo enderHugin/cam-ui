@@ -15,8 +15,8 @@ W="$(mktemp -d)"
 cd "$W"
 
 echo "== UxPlay $UXPLAY"
-git clone -q https://github.com/FDH2/UxPlay.git
-cd UxPlay
+git clone -q https://github.com/FDH2/UxPlay.git fuente      # («UxPlay» y «uxplay» son la misma carpeta en Windows)
+cd fuente
 git checkout -q "$UXPLAY"
 git archive --format=tar.gz --prefix=UxPlay/ -o "$W/uxplay-fuente.tar.gz" HEAD
 sed 's/\r$//' "$AQUI/cam-ui.patch" | git apply --ignore-whitespace -
@@ -41,7 +41,7 @@ cd ..
 echo "== Juntarlo"
 D="$W/uxplay"
 mkdir -p "$D/gst"
-cp UxPlay/build/uxplay.exe "$D/"
+cp fuente/build/uxplay.exe "$D/"
 cp "$P/libexec/gstreamer-1.0/gst-plugin-scanner.exe" "$D/"
 for x in coreelements app playback autodetect videoparsersbad libav videoconvertscale audioconvert audioresample \
          volume level jpeg multipart tcp typefindfunctions; do
@@ -52,7 +52,7 @@ python "$AQUI/juntar_dll.py" "$D" "$W/ff/bin" "$P/bin"
 strip --strip-unneeded "$D"/*.dll "$D"/gst/*.dll "$D"/*.exe 2>/dev/null || true
 
 mkdir -p "$D/licencias"
-cp UxPlay/LICENSE "$D/licencias/UxPlay-GPLv3.txt"
+cp fuente/LICENSE "$D/licencias/UxPlay-GPLv3.txt"
 cp uxplay-fuente.tar.gz "$D/licencias/"
 cp "$AQUI/cam-ui.patch" "$AQUI/construir.sh" "$AQUI/juntar_dll.py" "$D/licencias/"
 cp "ffmpeg-$FFV/COPYING.LGPLv2.1" "$D/licencias/FFmpeg-GStreamer-GLib-LGPLv2.1.txt"
@@ -65,6 +65,7 @@ cp "ffmpeg-$FFV/COPYING.LGPLv2.1" "$D/licencias/FFmpeg-GStreamer-GLib-LGPLv2.1.t
   echo "Lo demás viene de MSYS2 (https://packages.msys2.org, con el código de cada uno):"
   for f in "$D"/*.dll "$D"/gst/*.dll; do
     n="$(basename "$f")"
+    [ -f "$W/ff/bin/$n" ] && continue
     for q in "$P/bin/$n" "$P/lib/gstreamer-1.0/$n"; do [ -f "$q" ] && pacman -Qo "$q" 2>/dev/null | sed 's/.* owned by /  /'; done
   done | sort -u
 } > "$D/leeme.txt"

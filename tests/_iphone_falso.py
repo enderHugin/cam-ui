@@ -1,12 +1,13 @@
 # _iphone_falso.py
 """Un iPhone de mentira que hace «Duplicar pantalla» (AirPlay) hacia un UxPlay de verdad, para las pruebas:
 el mismo saludo que un iPhone (claves, cifrado, reloj), vídeo H.264 cifrado que solo se manda cuando algo
-cambia -- como hace iOS --, giros, y sonido (ALAC). Lo único amañado: el sobre de la clave de Apple
+cambia -- como hace iOS --, giros, y sonido (ALAC, o AAC-ELD, que es lo que manda un iPhone al duplicar). Lo único amañado: el sobre de la clave de Apple
 (FairPlay) es uno fijo cuyo contenido ya se sabe."""
 import os
 import time
 import socket
 import struct
+import base64
 import hashlib
 import plistlib
 import threading
@@ -24,6 +25,10 @@ AESKEY = bytes.fromhex("5df7aa72b289c6ffb293b239a5bc2292")
 RAW = (serialization.Encoding.Raw, serialization.PublicFormat.Raw)
 EPOCH = 2208988800
 T0 = time.time() - 1000.0
+# 480 muestras (12 ondas de 1102,5 Hz, estéreo) en AAC-ELD, hechas con libfdk-aac con la misma configuración
+# que un iPhone (f8e85000): puestas una detrás de otra, un tono seguido
+ELD = base64.b64decode("Wn62UZBgFW+XofXEi1UBXGLp+CxL5GmfsXrRFuAIioE8R6nIe+rxG6ipU4VITTqnY3N3au3eLurdV4zjuGxPIeeht/o6"
+                       "89KWqZItYudt+xlSVNnJWAFg")
 
 
 def _sha(*a):
@@ -144,21 +149,22 @@ class IPhone:
             time.sleep(1 / 30.0)
             self.ts = _ntp(self.now())
 
-    def sound(self, seconds, hz=1000, amp=0.5):
+    def sound(self, seconds, hz=1000, amp=0.5, eld=False):
         import numpy as np
         c = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         c.bind(("0.0.0.0", 0))
         r = self.plist("SETUP", self.url, {"streams": [{
-            "type": 96, "ct": 2, "spf": 352, "sr": 44100, "audioFormat": 0x40000, "controlPort": c.getsockname()[1],
+            "type": 96, "ct": 8 if eld else 2, "spf": 480 if eld else 352, "sr": 44100,
+            "audioFormat": 0x1000000 if eld else 0x40000, "controlPort": c.getsockname()[1],
             "isMedia": True, "usingScreen": True, "latencyMin": 11025, "latencyMax": 88200}]})
         d = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         to = (self.host, r["streams"][0]["dataPort"])
         ctl = (self.host, r["streams"][0]["controlPort"])
-        t0 = time.time()
-        for k in range(int(seconds * 44100 / 352)):
+        t0, spf = time.time(), 480 if eld else 352
+        for k in range(int(seconds * 44100 / spf)):
             if k % 125 == 0:            # la hora que le toca a cada muestra, como un iPhone: una vez por segundo
-                c.sendto(struct.pack(">BBHIQI", 0x80 if k else 0x90, 0xD4, 4, k * 352, _ntp(self.now() + EPOCH),
-                                     k * 352 + 7497), ctl)
+                c.sendto(struct.pack(">BBHIQI", 0x80 if k else 0x90, 0xD4, 4, k * spf, _ntp(self.now() + EPOCH),
+                                     k * spf + 7497), ctl)
             t = (np.arange(352) + k * 352) / 44100.0
             s = (np.sin(2 * np.pi * hz * t) * amp * 32767).astype(">i2")
             pcm = np.repeat(s, 2).astype(">i2").tobytes()
@@ -166,12 +172,12 @@ class IPhone:
             bits = int.from_bytes(pcm, "big")
             nb = 23 + len(pcm) * 8 + 3
             v = (((0b0010000 << 16) | 1) << (len(pcm) * 8) | bits) << 3 | 7
-            pay = (v << (-nb % 8)).to_bytes((nb + 7) // 8, "big")
+            pay = ELD if eld else (v << (-nb % 8)).to_bytes((nb + 7) // 8, "big")
             m = len(pay) // 16 * 16
             e = Cipher(algorithms.AES(self.key), modes.CBC(self.iv)).encryptor()
             pay = e.update(pay[:m]) + pay[m:]
-            d.sendto(struct.pack(">BBHII", 0x80, 0x60, k & 0xFFFF, k * 352, 0) + pay, to)
-            time.sleep(max(0, t0 + (k + 1) * 352 / 44100.0 - time.time()))
+            d.sendto(struct.pack(">BBHII", 0x80, 0x60, k & 0xFFFF, k * spf, 0) + pay, to)
+            time.sleep(max(0, t0 + (k + 1) * spf / 44100.0 - time.time()))
 
     def bye(self):
         """El iPhone deja de duplicar."""

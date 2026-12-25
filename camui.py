@@ -67,6 +67,7 @@ import datetime
 import logging
 import faulthandler
 import traceback
+import unicodedata
 from collections import deque
 
 import numpy as np
@@ -4968,6 +4969,9 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
       <button id="mcopy">Copiar</button>
       <p>3. En Larix: ajustes &rsaquo; Connections &rsaquo; + , pega la direcci&oacute;n en URL y guarda.
       Vuelve y toca el bot&oacute;n de emitir. (Solo hace falta la primera vez.)</p>
+      <p id="mcan" style="display:none">Sin app y sin l&iacute;mite de tiempo: en el PC, en cam-ui,
+      C&aacute;maras &rsaquo; A&ntilde;adir &rsaquo; <b>Pantalla de un iPhone/iPad (&laquo;Duplicar pantalla&raquo;)</b>.
+      Se prepara una vez.</p>
       </div>
     </div>
     <p id="merr" style="color:#ffd9dc"></p>
@@ -5438,6 +5442,7 @@ function phoneScreen(larix) {
       if (!isAndroid) {
         document.getElementById("mair").style.display = d.air ? "block" : "none";
         document.getElementById("mlar").style.display = d.air ? "none" : "block";
+        document.getElementById("mcan").style.display = d.can ? "block" : "none";
         if (d.air) { document.getElementById("mairn").textContent = d.air; }
         document.getElementById("murl").value = d.url || "";
         return;
@@ -6907,10 +6912,13 @@ class PhoneCamHub:
                 del self._sessions[sid]
 
 
-# (pack 70) «Duplicar pantalla» del iPhone/iPad (AirPlay), en Linux: el que se hace pasar por un Apple TV es
+# (pack 70) «Duplicar pantalla» del iPhone/iPad (AirPlay): el que se hace pasar por un Apple TV es
 # UxPlay (libre, GPL, en Debian y Ubuntu), un programa aparte que cam-ui arranca y para. UxPlay descifra lo
 # que manda el iPhone y, en vez de abrir su ventana, lo entrega aquí por 127.0.0.1: la imagen en JPEG y el
 # sonido en PCM. Desde ahí es un móvil más (PhoneCamHub).
+# (pack 77) En Windows no hay de dónde instalarlo: lo construye este proyecto (windows/uxplay/) con lo justo, y
+# cam-ui lo descarga de su web la primera vez, comprobando su huella. Ese se anuncia él solo en la red (en
+# Linux lo hace Avahi), y se cierra, despidiéndose, cuando cam-ui le cierra la entrada o desaparece.
 AIRPLAY_PORT = 35000                    # y los dos siguientes, TCP y UDP (fijos, por si hay cortafuegos)
 AIRPLAY_RATE = 48000
 AIRPLAY_REPEAT = 1.0                    # (s) el iPhone solo manda cuando algo cambia: se repite la última
@@ -6933,8 +6941,117 @@ paso() {{
 """.format(pkgs=AIRPLAY_PKGS)
 
 
+UXPLAY_URL = "https://enderhugin.github.io/cam-ui/uxplay-windows.zip"
+UXPLAY_SHA = "__SHA__"
+UXPLAY_SIZE = 0
+
+
+def airplay_possible():
+    """¿Puede este sistema recibir «Duplicar pantalla» (aunque aún falte instalar UxPlay)?"""
+    return DEV_OS in ("linux", "windows")
+
+
+def uxplay_dir():
+    """Dónde está el UxPlay de cam-ui en Windows."""
+    return os.path.join(os.path.dirname(APP_FILE), "uxplay")
+
+
+def uxplay_exe():
+    if DEV_OS == "windows":
+        x = os.path.join(uxplay_dir(), "uxplay.exe")
+        return x if os.path.isfile(x) else ""
+    return shutil.which("uxplay") or ""
+
+
 def airplay_available():
-    return DEV_OS == "linux" and bool(shutil.which("uxplay"))
+    return airplay_possible() and bool(uxplay_exe())
+
+
+def uxplay_current():
+    """¿Es el que corresponde a esta versión de cam-ui? (Windows)"""
+    try:
+        with open(os.path.join(uxplay_dir(), "huella.txt"), encoding="ascii") as f:
+            return f.read().strip() == UXPLAY_SHA
+    except (OSError, ValueError):
+        return False
+
+
+def uxplay_download(say=lambda done, total: None):
+    """Descarga el UxPlay de Windows y lo pone junto a camui.py. Lanza una excepción si algo no cuadra; el
+    que hubiera antes no se toca hasta que el nuevo está entero y comprobado. UxPlay no puede estar en marcha."""
+    import urllib.request
+    import zipfile
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = ssl.create_default_context()
+    dest = uxplay_dir()
+    new, old = dest + ".nuevo", dest + ".viejo"
+    for d in (new, old):
+        shutil.rmtree(d, ignore_errors=True)
+    data, h = io.BytesIO(), hashlib.sha256()
+    req = urllib.request.Request(UXPLAY_URL + "?v=" + UXPLAY_SHA[:12], headers={"User-Agent": "cam-ui"})
+    with urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx)).open(req, timeout=30) as resp:
+        while True:
+            b = resp.read(262144)
+            if not b:
+                break
+            data.write(b)
+            h.update(b)
+            if data.tell() > UXPLAY_SIZE:
+                raise ValueError("lo descargado no es lo que tiene que ser (más grande)")
+            say(data.tell(), UXPLAY_SIZE)
+    if h.hexdigest() != UXPLAY_SHA:
+        raise ValueError("lo descargado no coincide con su huella: prueba otra vez más tarde")
+    try:
+        with zipfile.ZipFile(data) as z:
+            for n in z.namelist():
+                if not n.startswith("uxplay/") or ".." in n.split("/") or ":" in n or "\\" in n:
+                    raise ValueError("archivo raro en el zip: " + n)
+            z.extractall(new)
+        with open(os.path.join(new, "uxplay", "huella.txt"), "w", encoding="ascii") as f:
+            f.write(UXPLAY_SHA)
+        if os.path.isdir(dest):
+            os.replace(dest, old)
+        try:
+            os.replace(os.path.join(new, "uxplay"), dest)
+        except OSError:
+            if os.path.isdir(old) and not os.path.isdir(dest):
+                os.replace(old, dest)
+            raise
+    finally:
+        for d in (new, old):
+            shutil.rmtree(d, ignore_errors=True)
+
+
+def uxplay_env():
+    """Con qué arranca el de Windows: solo sus piezas de GStreamer, no las de otro programa."""
+    d = uxplay_dir()
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GST_")}
+    env.update(GST_PLUGIN_PATH_1_0=os.path.join(d, "gst"), GST_PLUGIN_PATH=os.path.join(d, "gst"),
+               GST_PLUGIN_SYSTEM_PATH_1_0=os.path.join(d, "gst"), GST_PLUGIN_SYSTEM_PATH=os.path.join(d, "gst"),
+               GST_PLUGIN_SCANNER_1_0=os.path.join(d, "gst-plugin-scanner.exe"),
+               GST_PLUGIN_SCANNER=os.path.join(d, "gst-plugin-scanner.exe"),
+               GST_REGISTRY_1_0=os.path.join(d, "piezas.bin"), GST_REGISTRY=os.path.join(d, "piezas.bin"),
+               UXPLAY_QUIT_ON_STDIN_EOF="1")
+    return env
+
+
+def uxplay_firewall():
+    """(Windows) Deja que el cortafuegos permita a ese UxPlay recibir de la red de casa, y quita el «no» que
+    pudiera haber de antes. Pide permiso de administrador. (True, "") o (False, por qué)."""
+    x = uxplay_exe()
+    if '"' in x:
+        return False, "la carpeta de cam-ui tiene un nombre raro"
+    ns = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "netsh.exe")
+    ok, code = run_elevated_wait("cmd.exe", (
+        '/d /s /c ""{0}" advfirewall firewall delete rule name=all program="{1}" & "{0}" advfirewall firewall add '
+        'rule name="cam-ui (Duplicar pantalla)" dir=in action=allow program="{1}" profile=any '
+        'remoteip=LocalSubnet enable=yes"').format(ns, x), timeout=60)
+    if not ok:
+        return False, str(code)
+    return (True, "") if code == 0 else (False, "Windows no ha dejado (código {0})".format(code))
 
 
 def _ufw_on():
@@ -6956,7 +7073,10 @@ class AirPlayReceiver:
         self.in_use = in_use
         self.on = False
         self.error = ""                 # por qué no funciona (para enseñarlo)
-        self.name = "cam-ui ({0})".format((socket.gethostname() or "PC").split(".")[0][:30])
+        host = (socket.gethostname() or "PC").split(".")[0][:30]
+        if DEV_OS == "windows":         # (a UxPlay, en Windows, solo le llegan bien las letras sin acentos)
+            host = unicodedata.normalize("NFKD", host).encode("ascii", "ignore").decode() or "PC"
+        self.name = "cam-ui ({0})".format(host)
         self.client = ""                # quién está duplicando (UxPlay 1.68 o más nuevo lo dice)
         self.live = False
         self.flaky = False              # un UxPlay (1.6x) que a veces pierde la primera imagen
@@ -6965,6 +7085,7 @@ class AirPlayReceiver:
         self._lk = threading.Lock()
         self._sids = {}                 # nombre -> última sesión
         self._sid = None
+        self._again = False             # se ha cerrado aposta, para arrancarlo otra vez (_watch_net)
 
     def start(self):
         with self._lk:
@@ -6986,6 +7107,13 @@ class AirPlayReceiver:
 
     @staticmethod
     def _end(p):
+        try:
+            if p.stdin is not None:             # (Windows) se despide de la red y se cierra
+                p.stdin.close()
+                p.wait(3)
+                return
+        except Exception:
+            pass
         try:
             p.terminate()
             p.wait(3)
@@ -7024,7 +7152,7 @@ class AirPlayReceiver:
             log.info("Duplicar pantalla: se cortó: %r", e)
 
     def command(self, vport, aport, helptext=""):
-        cmd = ["uxplay", "-n", self.name, "-nh", "-p", str(AIRPLAY_PORT), "-avdec",
+        cmd = [uxplay_exe() or "uxplay", "-n", self.name, "-nh", "-p", str(AIRPLAY_PORT), "-avdec",
                "-vs", "jpegenc quality=85 ! multipartmux boundary=camui ! "
                       "tcpclientsink host=127.0.0.1 port={0} async=false".format(vport),
                "-as", "audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate={0},channels=1 ! "
@@ -7033,11 +7161,44 @@ class AirPlayReceiver:
             cmd += ["-vsync", "no"]
         return (["stdbuf", "-oL"] if shutil.which("stdbuf") else []) + cmd
 
+    def _watch_net(self, gen):
+        """(Windows) UxPlay se anuncia con la IP que había al arrancar. Si cambia (otra wifi, o la red llega
+        después que cam-ui), se arranca otra vez; nunca mientras alguien esté duplicando."""
+        was = _local_ips()[:1]
+        while self._gen == gen:
+            time.sleep(self.NET_S)
+            now = _local_ips()[:1]
+            if now and now != was and not self.live:
+                was = now
+                with self._lk:
+                    p = self._proc if self._gen == gen else None
+                if p is not None:
+                    log.info("Duplicar pantalla: la red ha cambiado (%s): se anuncia otra vez", now[0])
+                    self._again = True
+                    self._end(p)
+    NET_S = 5.0
+
     def _run(self, gen):
-        import ctypes
-        try:
+        win = os.name == "nt"
+        kw = dict(stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+        if DEV_OS == "windows":
+            kw.update(stdin=subprocess.PIPE, env=uxplay_env(), cwd=uxplay_dir())
+            if not uxplay_current():            # (cam-ui se ha actualizado y trae otro)
+                try:
+                    uxplay_download()
+                    log.info("Duplicar pantalla: UxPlay al día")
+                except Exception as e:
+                    log.info("Duplicar pantalla: sigue el UxPlay de antes: %r", e)
+                kw["cwd"] = uxplay_dir()
+        if not win:
+            import ctypes
             libc = ctypes.CDLL(None)
-            h = subprocess.run(["uxplay", "-h"], capture_output=True, timeout=20).stdout.decode("utf-8", "replace")
+            # si cam-ui se cierra de golpe, que no se quede suelto (PR_SET_PDEATHSIG, SIGTERM)
+            kw["preexec_fn"] = lambda: libc.prctl(1, 15, 0, 0, 0)
+        try:
+            h = subprocess.run([uxplay_exe() or "uxplay", "-h"], capture_output=True, timeout=60, env=kw.get("env"),
+                               stdin=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW,
+                               ).stdout.decode("utf-8", "replace")
             v = re.search(r"UxPlay 1\.(\d+)", h)
             # del 1.64 al 1.70 (Ubuntu 24.04) para y arranca su reproductor en cada cabecera (al empezar y al
             # girar) y a veces se le cae ahí la imagen de partida; ni el 1.62 de Debian 12 ni el 1.71 de Debian 13
@@ -7047,15 +7208,14 @@ class AirPlayReceiver:
             log.warning("Duplicar pantalla: %r", e)
             self.error = "no se pudo arrancar UxPlay ({0})".format(e)
             return
+        if DEV_OS == "windows":
+            threading.Thread(target=self._watch_net, args=(gen,), daemon=True).start()
         quick = 0
         while self._gen == gen:
             t0, last = time.time(), ""
             try:
-                p = subprocess.Popen(self.command(vport, aport, h), stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                     # si cam-ui se cierra de golpe, que no se quede suelto
-                                     # (PR_SET_PDEATHSIG, SIGTERM)
-                                     preexec_fn=lambda: libc.prctl(1, 15, 0, 0, 0))
+                p = subprocess.Popen(self.command(vport, aport, h), stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, **kw)
             except Exception as e:
                 self.error = "no se pudo arrancar UxPlay ({0})".format(e)
                 return
@@ -7086,6 +7246,9 @@ class AirPlayReceiver:
             p.wait()
             if self._gen != gen:
                 return
+            if self._again:
+                self._again = False
+                continue
             log.warning("Duplicar pantalla: UxPlay se cerró (%s): %s", p.returncode, last[:300])
             quick = quick + 1 if time.time() - t0 < 10 else 0
             if quick >= 5:
@@ -7443,7 +7606,9 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
                 req["ev"].wait(6.0)
                 out = {"ok": True, "air": req["air"]} if req["air"] else {
                     "ok": False, "error": req["error"]} if not req["spec"] else {
-                    "ok": True, "url": listen_push_url(req["spec"], self.connection.getsockname()[0])}
+                    "ok": True, "url": listen_push_url(req["spec"], self.connection.getsockname()[0]),
+                    # (se puede con «Duplicar pantalla», pero falta prepararlo en el PC)
+                    "can": airplay_possible() and not airplay_available()}
             else:
                 out = {"ok": True, "sid": hub.screen_session(sid, name, self.client_address[0]),
                        "fp": hub.cert_fp}
@@ -13920,7 +14085,7 @@ class CamApp:
                         command=lambda: self._remote_add_dialog("pc"))
         add.add_command(label="Pantalla de un Android (app ScreenStream)…", state=st(free),
                         command=lambda: self._net_cam_dialog(preset="android"))
-        if DEV_OS == "linux":
+        if airplay_possible():
             add.add_command(label="Pantalla de un iPhone/iPad («Duplicar pantalla»)…",
                             command=self._airplay_dialog)
         add.add_command(label="Pantalla de un iPhone/iPad u OBS (recibir una emisión)…",
@@ -18183,7 +18348,7 @@ class CamApp:
         self.phonecam_on = False
         self._phonecam_enable()
 
-    # ---- «Duplicar pantalla» del iPhone (pack 70, Linux; ver AirPlayReceiver)
+    # ---- «Duplicar pantalla» del iPhone (pack 70; en Windows, pack 77; ver AirPlayReceiver)
     def _airplay_in_use(self, sid):
         """(desde otro hilo) ¿Hay una casilla del mosaico con esa sesión?"""
         return any(sid in (d.get("spec") or "") and lab in self.order
@@ -18225,8 +18390,10 @@ class CamApp:
         ttk.Button(btns, text="Cerrar", command=top.destroy).pack(side="right")
         act = ttk.Button(btns)
         act.pack(side="left")
+        fw = ttk.Button(btns, text="No me sale en el iPad")
         st = os.path.join(os.path.dirname(APP_FILE), "duplicar-pantalla")
-        info = dict(top=top, body=body, prog=prog, act=act, st=st, waiting=False)
+        info = dict(top=top, body=body, prog=prog, act=act, st=st, waiting=False, fw=fw)
+        win = DEV_OS == "windows"
         self._air_dlg_info = info
 
         def show():
@@ -18239,7 +18406,12 @@ class CamApp:
                     "3. Elige «{0}».\n\n"
                     "Aparece sola en el mosaico, con el sonido de lo que reproduzca. No hay que instalar "
                     "nada en él. Mientras esto esté encendido, cualquiera de tu wifi puede enviar su "
-                    "pantalla; se queda encendido hasta que lo apagues aquí.").format(self.airplay.name))
+                    "pantalla; se queda encendido hasta que lo apagues aquí.").format(self.airplay.name) + (
+                    "\n\nLa primera vez, Windows puede preguntar si «uxplay» puede usar la red: di que sí "
+                    "(«Permitir»)." if win else ""))
+                if win:
+                    fw.config(command=firewall)
+                    fw.pack(side="left", padx=(8, 0))
                 act.config(text="Apagar", style="TButton", command=turn_off)
                 act.state(["!disabled"])
                 state()
@@ -18247,8 +18419,78 @@ class CamApp:
                 body.config(text=(
                     "El iPhone puede enviar su pantalla con «Duplicar pantalla», como a un Apple TV, sin "
                     "instalar nada en él. Para recibirla, este PC necesita UxPlay, un programa libre que "
-                    "está en Debian.\n\nSe instala una vez; pide tu contraseña."))
-                act.config(text="Instalar", style="Accent.TButton", command=install)
+                    "está en Debian.\n\nSe instala una vez; pide tu contraseña.") if not win else (
+                    "El iPhone o el iPad pueden enviar su pantalla con «Duplicar pantalla», como a un Apple TV, "
+                    "sin instalar nada en ellos. Para recibirla, cam-ui necesita una pieza más: UxPlay, un "
+                    "programa libre.\n\nSe descarga una vez, de la web de cam-ui ({0} MB), y no toca nada más "
+                    "del PC.").format(max(1, round(UXPLAY_SIZE / 1e6))))
+                act.config(text="Descargar" if win else "Instalar", style="Accent.TButton",
+                           command=download if win else install)
+
+        def aside(work, done):
+            """work() en un hilo; después, done(lo que devuelva, o la excepción) aquí."""
+            res = []
+
+            def run():
+                try:
+                    res.append(work())
+                except Exception as e:
+                    res.append(e)
+
+            def look():
+                if not res:
+                    self.root.after(150, look)
+                else:
+                    done(res[0])
+            threading.Thread(target=run, daemon=True).start()
+            look()
+
+        def download():
+            act.state(["disabled"])
+            info["waiting"] = True
+            got = [0]
+
+            def tell():
+                if info["waiting"] and top.winfo_exists():
+                    prog.config(text="Descargando… {0} %".format(int(100 * got[0] / max(1, UXPLAY_SIZE))))
+                    top.after(200, tell)
+
+            def done(e):
+                info["waiting"] = False
+                if isinstance(e, Exception):
+                    if top.winfo_exists():
+                        failed(str(e) or repr(e))
+                    return
+                log.info("UxPlay descargado en %s", uxplay_dir())
+                if top.winfo_exists():
+                    show()
+            tell()
+            aside(lambda: uxplay_download(lambda n, t: got.__setitem__(0, n)), done)
+
+        def firewall():
+            if not messagebox.askyesno(
+                    "No me sale en el iPad",
+                    "Comprueba primero que el iPad está en la misma wifi que este PC, y no en la de invitados.\n\n"
+                    "Si es así, lo más normal es que lo pare el cortafuegos de Windows. ¿Le digo que deje a "
+                    "«Duplicar pantalla» recibir de tu red? Windows te pedirá permiso.", parent=top):
+                return
+            fw.state(["disabled"])
+
+            def done(r_):
+                ok, why = r_ if isinstance(r_, tuple) else (False, repr(r_))
+                log.info("cortafuegos para UxPlay: %s %s", ok, why)
+                if not top.winfo_exists():
+                    return
+                fw.state(["!disabled"])
+                if ok:
+                    self._airplay_set(False)
+                    self._airplay_set(True)
+                    messagebox.showinfo("No me sale en el iPad", "Hecho. Espera unos segundos, cierra el Centro de "
+                                        "control del iPad y vuelve a abrirlo.", parent=top)
+                    state()
+                else:
+                    messagebox.showwarning("No me sale en el iPad", "No se ha cambiado: {0}.".format(why), parent=top)
+            aside(uxplay_firewall, done)
 
         def turn_off():
             self._airplay_set(False)
@@ -18270,6 +18512,7 @@ class CamApp:
 
         def failed(msg):
             log.warning("instalar UxPlay: %s", msg[-400:])
+            act.config(text="Reintentar" if win else "Instalar")
             info["waiting"] = False
             prog.config(text="No se pudo: " + (msg.strip().splitlines() or ["?"])[-1][-300:])
             act.state(["!disabled"])
