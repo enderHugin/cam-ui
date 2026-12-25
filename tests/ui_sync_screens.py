@@ -16,6 +16,9 @@ exec(compile(_head[:_a] + 'CAMS = [("Cam1", 0.10, 30), ("Cam2", 0.40, 30)]\n' + 
 
 
 LAT_G, LAT_S = 0.35, 0.22
+ALIGN = globals().get("ALIGN", False)            # (ver ui_sync_alineado.py)
+app.v_align.set(ALIGN)
+app._align_changed()
 
 
 def screen_quiet():
@@ -35,7 +38,7 @@ def screen_self():
         x, on = World.at(time.time() - LAT_S)
         b = io.BytesIO()
         Image.new("RGB", (180, 320), (250,) * 3 if on else (12,) * 3).save(b, format="JPEG")
-        app.phonecam.feed(sid, b.getvalue(), "enc=10;post=999;w=180;h=320", seq=k, ip="127.0.0.1")
+        app.phonecam.feed(sid, b.getvalue(), "enc=10;post={0};w=180;h=320".format(210 if ALIGN else 999), seq=k, ip="127.0.0.1")
         time.sleep(0.04)
 
 
@@ -85,10 +88,13 @@ try:
     assert out["bits"] * BIT < 22, out["bits"]                       # sola, y pronto (no a los 80 s)
     assert {"pantalla: no hace falta", "se mide sola"} <= out["shown"], out["shown"]
     assert not any("Galaxy" in m for m in out["msgs"][:-1]), out["msgs"]      # no se pide enseñarle nada
+    assert all(L[k] in lates for k in ("Cam2", "Galaxy", "Pixel", "Lento")), (sorted(lates), fin["msg"], out["msgs"])
     # (las cámaras de mentira recogen la luz de todo su intervalo, 1/30 s: de media, medio más)
     base = lates[L["Cam1"]] - 0.10 - 1 / 60.0
     got = dict((k, (lates[L[k]] - base) * 1000) for k in ("Cam2", "Galaxy", "Pixel", "Lento"))
     want = {"Cam2": 400, "Galaxy": (LAT_G + camui.SYNC_SCREEN_GRAB_S) * 1000, "Pixel": LAT_S * 1000, "Lento": 300}
+    if ALIGN:                                    # ya va descontado lo que dice cada uno que tarda
+        want = {"Cam2": 400, "Galaxy": camui.SYNC_SCREEN_GRAB_S * 1000, "Pixel": 0, "Lento": 300 - 270}
     assert all(abs(got[k] - want[k]) < 75 for k in want), (got, want)
     d = dict((k, int(app.cams[l].delay.get())) for k, l in L.items())
     assert abs((d["Cam1"] - d["Galaxy"]) - (want["Galaxy"] - 117)) < 80, d
@@ -110,4 +116,4 @@ finally:
         pass
     root.destroy()
     shutil.rmtree(HOME, ignore_errors=True)
-print("TODO OK ui_sync_screens")
+print("TODO OK ui_sync_screens" + (" (alineado)" if ALIGN else ""))

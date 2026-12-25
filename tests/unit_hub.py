@@ -514,7 +514,7 @@ class _App11(camui.CamApp):
         self.eng, self.hub, self.cams = eng, hub_, cams
         self._run_labels = list(cams.keys())
         self.previewing, self.recording, self.editing, self.busy = True, False, False, False
-        self._slow_warned, self._hub_restart_t = set(), 0.0
+        self._slow_warned, self._hub_restart_t, self._align_old = set(), 0.0, set()
         self.calls = {"status": [], "save": 0, "on_change": 0, "restart": 0, "bg": [], "preflight": 0,
                       "chain": [], "start": 0}
 

@@ -5120,6 +5120,7 @@ function postBlob(blob, t0, tEnc, w, h) {
     var t1 = performance.now();
     if (!t0) { t0 = t1; }
     var hdr = {"X-Camui-Stats": lastStats, "X-Camui-Seq": String(seq),
+               "X-Camui-Hora": t0.toFixed(1) + " " + t1.toFixed(1),   // cuándo se tomó y cuándo sale
                "X-Camui-Screen": mode === "screen" ? "1" : "0"};
     fetch("/cam/ingest/" + sid, {method: "POST", body: blob, headers: hdr})
       .then(function (r) {
@@ -6624,13 +6625,15 @@ class PhoneCamHub:
                         if v.get("ip") == ip and not v.get("announced") and v.get("jpeg") is None]:
                 del self._sessions[sid]
 
-    def feed(self, sid, data, stats="", ua="", seq=0, ip=None, screen=None):
+    def feed(self, sid, data, stats="", ua="", seq=0, ip=None, screen=None, clock=None):
         """True si se aceptó (sesión válida). La primera vez que una sesión manda un fotograma
         de verdad, se anota en new_cam_q -- exactamente una vez por sesión. stats/ua: lo que el
         móvil cuenta de sí mismo (X-Camui-Stats, User-Agent), solo para el registro. seq: su
         número (X-Camui-Seq): con varios envíos a la vez, uno más viejo puede llegar después de
         uno más nuevo, y ese no debe tapar al nuevo. ip: desde dónde llega (ver session_ip).
-        screen: si lo que manda es una pantalla (None: no lo dice)."""
+        screen: si lo que manda es una pantalla (None: no lo dice). clock: (pack 79) (hora del
+        móvil al tomar la imagen, su hora al empezar a mandarla, hora de aquí al llegar lo primero
+        del envío), para saber cuándo se tomó, ver _captured."""
         announce = None
         with self._lk:
             s = self._sessions.get(sid)
@@ -6651,6 +6654,7 @@ class PhoneCamHub:
             if seq:
                 s["seq"] = seq
             s["jpeg"], s["ts"], s["gen"] = data, time.time(), s["gen"] + 1
+            s["cap"] = self._captured(s, clock)
             s.setdefault("arr", deque(maxlen=90)).append(s["ts"])
             self._cond.notify_all()
             if not s["announced"]:
@@ -6661,6 +6665,33 @@ class PhoneCamHub:
             local_url = "http://127.0.0.1:{0}/phonecam/{1}.mjpg".format(self.local_port, sid)
             self._new_cam_q.append((announce, local_url))
         return True
+
+    @staticmethod
+    def _captured(s, clock):
+        """(con _lk) A qué hora de este PC se tomó la última imagen de esa sesión, o None si no se sabe.
+
+        (pack 79) El móvil manda con cada imagen dos horas de su reloj: cuándo la tomó y cuándo empezó a
+        enviarla. Lo que se llevan los dos relojes sale de los envíos que menos tardaron en llegar: la
+        wifi solo puede retrasar, así que la diferencia más pequeña de los últimos 30 s es la buena, con
+        unos pocos ms de más. Así se sabe la hora de cada imagen aunque la wifi vaya a trompicones. Con
+        una app o una página de antes, que solo dicen lo que tardan de media, se resta eso."""
+        if clock is not None:
+            took_at, sent_at, here = clock
+            d = here - sent_at
+            c = s.setdefault("clk", deque())
+            if c and abs(d - c[-1][1]) > 5.0:       # su reloj ha empezado de nuevo (página recargada)
+                c.clear()
+            c.append((here, d))
+            while c[0][0] < here - 30.0:
+                c.popleft()
+            new = [x for t, x in c if t > here - 3.0]
+            if len(new) >= 8 and min(new) - min(x for _t, x in c) > 0.4:
+                # su reloj se paró un rato (móvil dormido): lo de antes ya no vale
+                for it in [it for it in c if it[0] <= here - 3.0]:
+                    c.remove(it)
+            return min(s["ts"], took_at + min(x for _t, x in c))
+        a = s.get("took") or ()
+        return s["ts"] - float(np.median(a)) / 1000.0 if len(a) >= 3 else None
 
     def took(self, sid):
         """Lo que tarda (s) una imagen de ese aparato desde que la toma hasta que está aquí, según él
@@ -6716,14 +6747,14 @@ class PhoneCamHub:
         return (len(a) - 1) / (now - a[0]) if now - a[-1] > 1.0 else (len(a) - 1) / (a[-1] - a[0])
 
     def wait_frame(self, sid, gen, timeout):
-        """(jpeg, gen, hora de llegada) en cuanto haya uno más nuevo que «gen» (o el mismo si se
-        agota el tiempo); None si esa sesión ya no existe. Ver _PhoneSource."""
+        """(jpeg, gen, hora de llegada, hora en que se tomó o None) en cuanto haya uno más nuevo que
+        «gen» (o el mismo si se agota el tiempo); None si esa sesión ya no existe. Ver _PhoneSource."""
         with self._cond:
             s = self._sessions.get(sid)
             if s is not None and s["gen"] == gen:
                 self._cond.wait(timeout)
                 s = self._sessions.get(sid)
-            return None if s is None else (s["jpeg"], s["gen"], s["ts"])
+            return None if s is None else (s["jpeg"], s["gen"], s["ts"], s.get("cap"))
 
     def session_name(self, sid):
         with self._lk:
@@ -7690,6 +7721,7 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
             ok = hub.feed_audio(path[len("/cam/audio/"):], data, rate, frame, arrival)
             self._send(200 if ok else 404, b"", "text/plain")
             return
+        here = time.time()
         if not path.startswith("/cam/ingest/"):
             self._send(404, b"", "text/plain")
             return
@@ -7711,13 +7743,17 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
             seq = int(self.headers.get("X-Camui-Seq") or 0)
         except ValueError:
             seq = 0
+        clock = None
+        m = re.match(r"(\d{1,15}(?:\.\d+)?) (\d{1,15}(?:\.\d+)?)$", self.headers.get("X-Camui-Hora") or "")
+        if m and 0 <= float(m.group(2)) - float(m.group(1)) < 5000:
+            clock = (float(m.group(1)) / 1000.0, float(m.group(2)) / 1000.0, here)
         if not hub.active:                     # cerrándose: que vuelva a llamar (al que se abra)
             self.close_connection = True
             self._send(503, b"", "text/plain")
             return
         ok = hub.feed(sid, data, self.headers.get("X-Camui-Stats") or "",
                       self.headers.get("User-Agent") or "", seq, ip=self.client_address[0],
-                      screen={"1": True, "0": False}.get(self.headers.get("X-Camui-Screen")))
+                      screen={"1": True, "0": False}.get(self.headers.get("X-Camui-Screen")), clock=clock)
         self._send(200 if ok else 404, b"", "text/plain")
 
     def _send(self, code, body, ctype, cache=True):
@@ -7942,6 +7978,8 @@ class _PhoneCamCertHandler(http.server.BaseHTTPRequestHandler):
 HUB_PIX = "yuv420p"                 # lo que cada cámara le da al concentrador y este a ffmpeg
 HUB_HOLD_SECONDS = 2.0              # sin fotograma nuevo: se repite el último hasta esto, luego «Sin señal»
 HUB_CHAIN_DELAY_DEFAULT = 0.25      # D con otro cam-ui encadenado, hasta medir cuánto tarda de verdad
+HUB_PHONE_DELAY_DEFAULT = 0.25       # (pack 79) un móvil que dice lo que tarda, mientras se mide cuánto
+HUB_PHONE_DELAY_MAX = 0.5           # y lo más que se espera por uno (con una wifi muy mala, irá tarde)
 HUB_CHAIN_MARGIN = 0.04             # D = lo que tardan casi todos (percentil 95) + esto
 HUB_DELAY_MAX = 1.0
 HUB_DELAY_MIN = 0.05                # siempre un poco: en Windows el reloj de los hilos va a saltos
@@ -9142,7 +9180,7 @@ class _HubSource:
 
     def need(self):
         """Lo que tarda (s) un fotograma desde que se captó hasta que está aquí listo -- solo se
-        sabe de otro cam-ui (lleva su hora); el resto se marca al llegar: 0."""
+        sabe de otro cam-ui y de los móviles (llevan su hora); el resto se marca al llegar: 0."""
         return 0.0
 
     def went_down(self, err):
@@ -9804,10 +9842,21 @@ class _PhoneSource(_HubSource):
     def __init__(self, hub, key, spec, label, sid):
         _HubSource.__init__(self, hub, key, spec, label)
         self.sid = sid
+        self.clocked = False          # ¿se sabe a qué hora se tomó cada imagen?
+
+    def need(self):
+        """(pack 79) Lo que tarda en estar aquí una imagen del móvil: lo que tienen que esperar las
+        demás cámaras para ir a la vez que él. Por escalones de 50 ms, para no recolocar por nada."""
+        if not self.hub.align_phones or not self.clocked:
+            return 0.0
+        tr = sorted(self.transit)
+        if len(tr) < 20:
+            return HUB_PHONE_DELAY_DEFAULT
+        return min(HUB_PHONE_DELAY_MAX, np.ceil((tr[int(0.9 * (len(tr) - 1))] + 0.01) * 20) / 20.0)
 
     def _run(self):
         pc = self.hub.phonecam
-        gen = 0
+        gen, t_last = 0, 0.0
         t_st, n_st, dec = time.time(), 0, 0.0
         while not self.closed.is_set():
             r = pc.wait_frame(self.sid, gen, 0.5) if pc is not None else None
@@ -9816,7 +9865,7 @@ class _PhoneSource(_HubSource):
                 if self.closed.wait(1.0):
                     return
                 continue
-            jpeg, g, ts = r
+            jpeg, g, ts, cap = r
             if g == gen or jpeg is None:
                 continue
             gen = g
@@ -9827,10 +9876,19 @@ class _PhoneSource(_HubSource):
                 continue
             dec += time.time() - td
             n_st += 1
-            self.put(self.dejitter(ts), w, h, yuv)
+            self.clocked = cap is not None and self.hub.align_phones
+            if self.clocked:
+                t = t_last = max(cap, t_last + 0.001) if t_last - cap < 1.0 else cap
+                self.transit.append(time.time() - cap)
+            else:
+                t = self.dejitter(ts)
+            self.put(t, w, h, yuv)
             if time.time() - t_st >= PHONECAM_STATS_SECONDS:
-                log.info("concentrador «%s»: %.1f fps del móvil, %dx%d, decodificar %.0f ms",
-                         self.label, n_st / (time.time() - t_st), w, h, dec / n_st * 1000)
+                tr = sorted(self.transit)
+                log.info("concentrador «%s»: %.1f fps del móvil, %dx%d, decodificar %.0f ms%s",
+                         self.label, n_st / (time.time() - t_st), w, h, dec / n_st * 1000,
+                         "; de que se toma a que está aquí: {0:.0f} ms (90 de cada 100, menos de {1:.0f})".format(
+                             tr[len(tr) // 2] * 1000, tr[int(0.9 * (len(tr) - 1))] * 1000) if self.clocked and tr else "")
                 t_st, n_st, dec = time.time(), 0, 0.0
 
 
@@ -10064,6 +10122,7 @@ class CamHub:
         self.released_at = 0.0        # cuándo soltó las cámaras el ffmpeg del motor de siempre
         self.session = None
         self.net_audio = False        # leer también el sonido de los otros cam-ui (pack 61)
+        self.align_phones = True      # las demás esperan a los móviles que dicen lo que tardan (pack 79)
 
     def ffmpeg(self):
         f = self._ffmpeg() if callable(self._ffmpeg) else self._ffmpeg
@@ -12894,6 +12953,7 @@ class CamApp:
         log.info("init: config leida (%d claves)", len(self._cfg))
         self._make_vars()
         self.hub.net_audio = bool(self.v_xaudio.get())
+        self.hub.align_phones = bool(self.v_align.get())
         # los otros cam-ui de la red (pack 61): se anuncian y aparecen solos en la lista
         self.lan = LanFinder()
         self.lan.app = self.phonecam.app_info       # y contestan a la app de Android (pack 76)
@@ -13770,6 +13830,12 @@ class CamApp:
         xd = c.get("phone_audio_delay")
         self._xa_delay = dict((str(k), int(v)) for k, v in xd.items()
                               if isinstance(v, (int, float))) if isinstance(xd, dict) else {}
+        # pack 79: las demás cámaras esperan a los móviles, sin tener que sincronizar. A los que ya estaban
+        # con un cam-ui anterior, si se habían sincronizado, se les pasa el ajuste (ver _phones_align)
+        pa = c.get("phones_align")
+        self.v_align = tk.BooleanVar(value=bool(pa.get("on", True)) if isinstance(pa, dict) else True)
+        old = pa.get("old") if isinstance(pa, dict) else [k for k in (c.get("cams") or {}) if k[:1] in "📱💻"]
+        self._align_old = set(str(k) for k in old or ())
         self._rec_xaudio = []
         a = c.get("audio", {})
         self.arow = {"L": AudioRow(a.get("L"), self._on_change),
@@ -14201,6 +14267,8 @@ class CamApp:
         m.add_command(label="Móviles emparejados…", command=self._phonecam_show_devices_dialog)
         m.add_separator()
         m.add_command(label="Sincronizar cámaras y sonido (claqueta)…", command=self.sync_open)
+        m.add_checkbutton(label="Esperar a los móviles, para que vayan todas a la vez",
+                          variable=self.v_align, command=self._align_changed)
         m.add_command(label="Propiedades del driver de la seleccionada…",
                       state=st(free and bool(self.sel) and not self._nodrv(self.sel)),
                       command=self._driver_dialog)
@@ -16647,6 +16715,11 @@ class CamApp:
                 if cs.src != sz:
                     cs.src = sz
                 slot = self.eng.hub_slot_size(idx)
+                if slot and _same_shape(sz, tuple(slot)) and sz[0] <= slot[0] * 1.02 and lab[:1] in "📱💻":
+                    # (pack 79) un móvil que manda la misma imagen más pequeña (baja la calidad según cómo
+                    # vaya la wifi): se amplía a su casilla. Recolocar cortaba todo el mosaico medio
+                    # segundo cada vez, tres o cuatro veces seguidas al empezar
+                    continue
                 if slot and sz != tuple(slot) and not self.recording and \
                         time.time() - self._hub_restart_t > 5.0:
                     changed = True
@@ -16689,6 +16762,41 @@ class CamApp:
             elif self.editing:
                 self._schedule_restart()
 
+    def _align_changed(self):
+        """Menú «Cámaras»: esperar o no a los móviles. (Con videollamadas puede convenir que no: todo el
+        mosaico va lo que tarda el móvil por detrás.)"""
+        self.hub.align_phones = bool(self.v_align.get())
+        self.save_config()
+        self._set_status("Las demás cámaras esperan a los móviles: van todas a la vez." if self.v_align.get() else
+                         "Las demás cámaras ya no esperan a los móviles: ellos se verán algo más tarde.")
+        if self.previewing and not self.recording:
+            self._schedule_restart(400)
+
+    def _phones_align(self):
+        """(pack 79) Un móvil que ya estaba con un cam-ui anterior: si se sincronizó, las demás cámaras
+        llevan en su «Retardo» lo que él tardaba en llegar, y ahora eso se descuenta solo. Para que siga
+        todo como estaba, se le suma a él. Una sola vez, y solo si de verdad se había compensado."""
+        if not self._align_old or not self.hub.align_phones or self._sync is not None or self.recording:
+            return
+        s = self.hub.session
+        for sl in list(s.slots) if s is not None else ():
+            src, lab = sl["src"], sl["label"]
+            if lab not in self._align_old or not getattr(src, "clocked", False) or len(src.transit) < 20:
+                continue
+            self._align_old.discard(lab)
+            cs = self.cams.get(lab)
+            if cs is None:
+                continue
+            took = int(round(float(np.median(list(src.transit))) * 1000))
+            mine = _geti(cs.delay)
+            rest = [_geti(self.cams[l].delay) for l in self._run_labels
+                    if l in self.cams and l[:1] not in "📱💻"]
+            if rest and max(rest) - mine >= 80:
+                log.info("«%s»: ya estaba sincronizado con lo que tarda (Retardo %d, las demás %s): ahora se "
+                         "descuenta solo, y se le suma (%d ms)", lab, mine, rest, took)
+                cs.delay.set(mine + took)
+            self.save_config()
+
     def _hub_check_delay(self):
         """(motor nuevo) Si la cámara de otro PC llega más tarde que el retraso común D con
         el que arrancó, se vuelve a arrancar el mosaico (sin reabrir las cámaras) con uno mayor
@@ -16696,6 +16804,8 @@ class CamApp:
         s = self.hub.session
         if s is None or self.recording or self.busy or not self.previewing:
             return
+        if self._align_old:
+            self._phones_align()
         want = self.hub.wanted_delay()
         if want is None or want <= s.delay + max(0.05, 1.5 / s.fps):
             return
@@ -16703,7 +16813,7 @@ class CamApp:
             return
         self._hub_restart_t = time.time()
         raw = self.hub.raw_delay(s.slots)
-        log.info("concentrador: la cámara de otro PC llega más tarde de lo previsto "
+        log.info("concentrador: la cámara de otro PC o de un móvil llega más tarde de lo previsto "
                  "(D %d -> %d ms): se reajusta%s", s.delay * 1000, want * 1000,
                  "" if raw <= want + 0.001 else
                  " -- haría falta {0:.0f} ms, más que el máximo ({1:.0f}): irá hasta {2:.0f} ms "
@@ -16910,6 +17020,7 @@ class CamApp:
         cfg["phonecam"] = {"port": self._phonecam_port(),   # siempre activa: no hace falta guardar "on"
                            "pass": self.v_phonecampass.get()}
         cfg["airplay"] = {"on": bool(self.airplay.on)}
+        cfg["phones_align"] = {"on": bool(self.v_align.get()), "old": sorted(self._align_old)}
         # las cámaras de móvil se añaden solas cuando el móvil se conecta de verdad (su URL
         # depende de la sesión en marcha, no sobrevive a cerrar cam-ui) -- no se guardan, para
         # no dejar entradas "Sin señal" huérfanas la próxima vez que se abra el programa.
@@ -19184,7 +19295,7 @@ class CamApp:
                     if x.label == label or x.spec == spec), None)
         if src is None:
             return None, None
-        if _is_screen_spec(spec):
+        if _is_screen_spec(spec) or getattr(src, "clocked", False):    # (o ya se descuenta: _PhoneSource)
             return src, SYNC_SCREEN_GRAB_S
         sid = getattr(src, "sid", None)
         t = self.phonecam.took(sid) if sid else None
