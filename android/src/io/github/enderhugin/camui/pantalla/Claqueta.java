@@ -10,7 +10,6 @@ import android.net.http.SslCertificate;
 import android.net.http.SslError;
 import android.os.Bundle;
 import android.util.Log;
-import android.view.View;
 import android.view.WindowManager;
 import android.webkit.SslErrorHandler;
 import android.webkit.WebResourceError;
@@ -20,8 +19,8 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 
-/** «Sincronizar» dentro de la app: la página de la claqueta de cam-ui (la misma que abre el QR), a pantalla
- *  completa, con el brillo al máximo, sin apagarse y con el volumen alto. Al salir, todo como estaba. Solo se
+/** «Sincronizar» dentro de la app: la página de la claqueta de cam-ui (la misma que abre el QR), con el
+ *  brillo al máximo, sin apagarse y con el volumen alto. Al salir, todo como estaba. Solo se
  *  fía de ese cam-ui (la huella de su certificado llega por la conexión ya comprobada: Red.conexion). */
 public class Claqueta extends Activity {
     private WebView w;
@@ -73,13 +72,6 @@ public class Claqueta extends Activity {
         });
         setContentView(w);
         w.loadUrl(u);
-    }
-
-    @SuppressWarnings("deprecation")
-    @Override public void onWindowFocusChanged(boolean si) {
-        super.onWindowFocusChanged(si);
-        if (si) getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN
-            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
 
     /** Los pitidos se tienen que oír en el micrófono del PC: tres cuartos del volumen, como poco. */
