@@ -1,0 +1,22 @@
+# app-windows.yml
+# cam-ui en un Windows de verdad: la app de Android lo encuentra en la red, se empareja y manda su pantalla
+# (tests/ui_app_red.py, con el código de la app que habla con la red).
+name: App de Android con cam-ui en Windows
+on:
+  push:
+    paths: ["android/**", "tests/ui_app_red.py", ".github/workflows/app-windows.yml"]
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q -r requirements.txt cryptography
+      - run: python tests/ui_app_red.py
+        env:
+          PYTHONUTF8: "1"
+          JAVA_TOOL_OPTIONS: ""

@@ -32,7 +32,7 @@ import org.json.JSONObject;
 public class MainActivity extends Activity {
     private static final int PERMISOS = 1, PANTALLA = 2;
     private static final String APK = "https://enderhugin.github.io/cam-ui/cam-ui-pantalla.apk";
-    private static final int VERDE = 0xff37c871, GRIS = 0xff9a9a9a, TARJETA = 0x22888888;
+    private static final int VERDE = 0xff37c871, GRIS = 0xff9a9a9a, TARJETA = 0x22888888, CLARO = 0xfff0f0f0;
 
     private static Uri enlace;            // lo que se comparte, o lo último que se compartió
     private static boolean deLista;       // ... y si su cam-ui está en la lista (si no, tiene su propio botón)
@@ -54,14 +54,14 @@ public class MainActivity extends Activity {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
         l.setPadding(18 * dp, 24 * dp, 18 * dp, 24 * dp);
-        texto = letras("", 17, 0);
+        texto = letras("", 17, CLARO);
         texto.setGravity(Gravity.CENTER);
         l.addView(texto, sitio(-1, 0));
         boton = new Button(this);
         LinearLayout.LayoutParams lb = sitio(-2, 14);
         lb.gravity = Gravity.CENTER_HORIZONTAL;
         l.addView(boton, lb);
-        titulo = letras("", 20, 0);
+        titulo = letras("", 20, CLARO);
         l.addView(titulo, sitio(-1, 18));
         filas = new LinearLayout(this);
         filas.setOrientation(LinearLayout.VERTICAL);
@@ -162,7 +162,7 @@ public class MainActivity extends Activity {
         fondo.setColor(TARJETA);
         fondo.setCornerRadius(12 * dp);
         c.setBackground(fondo);
-        c.addView(letras(p.nombre, 18, 0));
+        c.addView(letras(p.nombre, 18, CLARO));
         c.addView(letras(si ? "● Encendido" + (p.conocido() ? "" : " · " + p.host)
             : lista.buscando() ? "○ Buscando…" : "○ No responde (cerrado, apagado o en otra red)", 14, si ? VERDE : GRIS), sitio(-1, 2));
         LinearLayout uno = new LinearLayout(this);
@@ -224,7 +224,7 @@ public class MainActivity extends Activity {
                 if (isFinishing()) { fuera[0] = true; return; }
                 cerrar();
                 decir("");
-                TextView t = letras(e.codigo.substring(0, 3) + " " + e.codigo.substring(3), 40, 0);
+                TextView t = letras(e.codigo.substring(0, 3) + " " + e.codigo.substring(3), 40, CLARO);
                 t.setGravity(Gravity.CENTER);
                 t.setPadding(0, 16 * dp, 0, 8 * dp);
                 ventana = new AlertDialog.Builder(this).setTitle("Di que sí en «" + p.nombre + "»")
