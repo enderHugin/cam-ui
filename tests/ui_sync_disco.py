@@ -14,7 +14,7 @@ _src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_sync.py
 _head = _src[:_src.index("\ntry:\n    assert pump(lambda: app.phonecam.active")].replace("_ui_sync_home", "_ui_sync_disco_home")
 _a, _b = _head.index("CAMS = ["), _head.index("SHOW = [")
 exec(compile(_head[:_a] + 'CAMS = [("Cam1", 0.10, 30), ("Cam2", 0.40, 30), ("Cam3", 0.20, 30)]\n' +
-             _head[_b:].replace("SHOW = [(2.5 * i + 1.0, 2.5 * i + 4.0) for i in range(len(CAMS))]",
+             _head[_b:].replace("SHOW = [(2.5 * i + 1.0, 2.5 * i + (5.0 if c[2] <= 10 else 4.0)) for i, c in enumerate(CAMS)]",
                                 "SHOW = [(0.5, 5.5), (4.0, 9.0), (30.0, 34.0)]"), __file__, "exec"))
 import tempfile  # noqa: E402
 import collections  # noqa: E402
