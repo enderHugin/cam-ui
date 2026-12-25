@@ -8223,7 +8223,6 @@ SYNC_BIT_S = 0.0937          # cada trozo del código (~0,1 s: lo ve bien hasta 
                              # No es 0,1 justo a propósito: así los cambios caen cada vez en un momento
                              # distinto de los fotogramas (a 30, 25, 20, 15 o 10 fps), y entre todos
                              # dicen la hora mucho más fino que un fotograma
-SYNC_CODE_BITS = 10          # código de un registro de 10 bits: 1023 trozos sin repetirse (102 s)
 SYNC_MAX_S = 90.0            # lo más que dura la claqueta (se termina antes con «Terminar»)
 SYNC_TONE_HZ = 2500          # el pitido de antes del pack 81 (ver sync_sound): por encima de la voz y de casi todo el ruido de una sala
 SYNC_COUNTDOWN_S = 3         # el móvil cuenta 3-2-1 antes de empezar
@@ -8238,23 +8237,17 @@ SYNC_ROOM = 200 * 2 ** 20    # sitio en el disco para la grabación de prueba
 SYNC_START_TIMEOUT_S = 25.0  # grabando la prueba, si el móvil no empieza en este tiempo: se cancela
 
 
-def sync_code(n=SYNC_CODE_BITS):
-    """El código de la claqueta: una secuencia pseudoaleatoria de longitud máxima (registro de
-    desplazamiento de n bits con realimentación x^10 + x^7 + 1): 2^n - 1 trozos que parecen al
-    azar, mitad encendidos y mitad apagados, en los que ningún tramo de n seguidos se repite. Como
-    los decimales de pi, pero hecha a propósito para esto: cualquier trozo de 1 s que vea una
-    cámara dice en qué momento exacto del código está, y no se parece a ningún otro."""
-    taps = {10: (10, 7)}[n]
-    state = [1] * n
-    out = []
-    for _ in range(2 ** n - 1):
-        out.append(state[-1])
-        fb = state[taps[0] - 1] ^ state[taps[1] - 1]
-        state = [fb] + state[:-1]
-    return out
-
-
-SYNC_CODE = sync_code()
+# El código: 1023 trozos, medio encendidos medio apagados. (pack 81) Antes era una secuencia de libro (un
+# registro de desplazamiento), que no se repite nunca entera, pero en ratos cortos se confundía consigo misma:
+# en dos segundos cualesquiera había otro momento, a menos de 6 s, que se parecía 0,7 de 1 -- más que en una
+# hecha al azar --, y a una cámara lenta 0,8: por eso el «✓» tardaba, o no salía. Esta está buscada por
+# ordenador (tests/busca_codigo.c: 300 000 cambios, quedándose con los que la hacen más inconfundible) para
+# cámaras de 30, 15 y 10 imágenes por segundo: 0,46 de media, y 0,65 en el peor momento.
+SYNC_CODE = [int(ch) for ch in bin(int(
+    "90d85bb27571d291ee11b4e6b264dcede8ab84b142ea88e9b32d0f235ae1de24e48474f18cc2c8dd"
+    "862da121d2cf2ae676e517a169a1de3a8869d99c962f48af475843db9936593bb4f15e851d6e6459"
+    "3db4e5885b431b322c9ae93d159c531eb236cb0a2f425732ae1ded336238ba169a18425dd335891e"
+    "2f476d3ca2dd3316", 16))[2:].zfill(1024)[:1023]]
 SYNC_MAX_BITS = min(len(SYNC_CODE), int(round(SYNC_MAX_S / SYNC_BIT_S)))
 
 
@@ -8813,7 +8806,7 @@ def sync_video_lag(times, cells, lo, hi, code=None, bit=SYNC_BIT_S, info=None, q
 
 
 SYNC_LOOKS = ((1.5, 0.80), (2.0, 0.72), (2.5, 0.66), (3.0, 0.62))   # (s mirados, lo que se tiene que parecer)
-SYNC_LOOK_REST = 0.68        # ... y a cualquier otra hora, como mucho esto de lo que se parece a esa
+SYNC_LOOK_REST = 0.60        # ... y a cualquier otra hora, como mucho esto de lo que se parece a esa
 
 
 def sync_look(times, cells, lo, hi):
@@ -9123,7 +9116,7 @@ class SyncLive:
             if float(np.abs(np.diff(cells[-60:].reshape(min(60, len(cells)), -1).astype(np.float32),
                                     axis=0)).max()) < 30:
                 continue                           # nada cambia de golpe: ahí no hay claqueta
-            r = sync_look(times, cells, self.t0 - 0.5, self.t0 + 6.0)
+            r = sync_look(times, cells, self.t0 - 0.5, self.t0 + SYNC_SEARCH[1])
             prev, self._last[lab] = self._last.get(lab), (r[0] if r is not None else None)
             # lista si la ha visto, y lo mismo que en la mirada anterior: una casualidad no se repite
             # en el mismo sitio del código
@@ -19911,6 +19904,7 @@ class CamApp:
                 if s.get("cut"):
                     self._sync_result += "\n(La prueba se cortó antes de acabar: {0} Se ha medido con lo que " \
                                          "dio tiempo.)".format(s["cut"])
+                b.set_devs(self._sync_devs())        # (antes que «hecho»: el móvil los recoge a la vez)
                 b.set("hecho" if self._sync_prev is not None and s.get("applied") else "error",
                       self._sync_result)
             self._sync_ui(force=True)

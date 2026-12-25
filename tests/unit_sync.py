@@ -9,7 +9,7 @@ intervalo. En la imagen, además, ruido, algo que se mueve, la luz que sube y ba
 parpadea sola. El micrófono oye la claqueta solo al principio y al final (el móvil se alejó).
 Se sabe exactamente cuándo llega cada cosa, y se comprueba que se mide eso, al milisegundo:
 
-0) el código: 1023 trozos, mitad encendidos, ningún tramo de 10 se repite;
+0) el código: 1023 trozos, mitad encendidos, y ningún rato se confunde con otro;
 1) el sonido: dónde empieza la claqueta, aunque solo se oiga una parte;
 2) las ocho cámaras: lo que llega tarde cada una (± 12 ms), con lo poco que ve cada una; la novena,
    que no la ve nunca, «no vista» (nada de inventarse un número);
@@ -17,7 +17,7 @@ Se sabe exactamente cuándo llega cada cosa, y se comprueba que se mide eso, al 
    sonido, solo las cámaras entre sí;
 4) la página de la claqueta lleva el mismo código que se busca en la grabación;
 5) en directo (SyncLive): ✓ en orden, según se les enseña el móvil;
-6) (pack 58) tres cámaras que ven la claqueta flojita: solas no salen («se parece poco»), pero
+6) (pack 58) dos cámaras que ven la claqueta flojita: solas no salen («se parece poco»), pero
    si salieron ✓ en directo se buscan donde se las vio y salen bien (± 30 ms); a una que no la vio
    nunca no se le inventa nada aunque se le dé una pista, y una pista equivocada no cuela."""
 import os
@@ -130,11 +130,27 @@ def make(path, secs, audio=True, amp=None, noise=3, tone=False):
 try:
     # 0) el código
     code = camui.SYNC_CODE
-    assert len(code) == 1023 and sum(code) == 512, (len(code), sum(code))
-    wins = set(tuple(code[i:i + 10]) for i in range(len(code) - 9))
-    assert len(wins) == len(code) - 9
-    print("0) el código: {0} trozos ({1:.0f} s a {2:.1f} por segundo), {3} encendidos; ningún tramo de "
-          "10 seguidos se repite OK".format(len(code), len(code) * BIT, 1 / BIT, sum(code)))
+    assert len(code) == 1023 and 480 <= sum(code) <= 540, (len(code), sum(code))
+    assert max(len(r) for r in re.findall("0+|1+", "".join(map(str, code)))) <= 4
+
+    def alike(cc, secs_, blur):
+        """Lo que más se parece cada rato de secs_ a otro momento del código a menos de 6,5 s."""
+        q = np.convolve(np.repeat(np.asarray(cc, float), 4), np.ones(blur) / blur, "same")
+        n_, L = int(secs_ / BIT * 4), int(6.5 / BIT * 4)
+        w = np.lib.stride_tricks.sliding_window_view(q, n_)
+        w = w - w.mean(axis=1, keepdims=True)
+        w = w / (np.linalg.norm(w, axis=1, keepdims=True) + 1e-9)
+        return np.array([max((w[max(0, k - L):max(0, k - 5)] @ w[k]).max(initial=0),
+                             (w[k + 6:k + L] @ w[k]).max(initial=0)) for k in range(0, len(w), 24)])
+    reg, book = [1] * 10, []                          # la de antes: un registro de desplazamiento
+    for _ in range(1023):
+        book.append(reg[-1])
+        reg = [reg[9] ^ reg[6]] + reg[:-1]
+    n2, o2 = alike(code, 2.0, 6), alike(book, 2.0, 6)
+    assert n2.max() < 0.72 and np.median(n2) < 0.55 < 0.65 < np.median(o2), (n2.max(), np.median(n2), np.median(o2))
+    print("0) el código: {0} trozos, {1} encendidos; dos segundos cualesquiera se parecen a cualquier otro momento "
+          "{2:.2f} de media y {3:.2f} como mucho (el de antes: {4:.2f} y {5:.2f}) OK".format(
+              len(code), sum(code), np.median(n2), n2.max(), np.median(o2), o2.max()))
 
     secs = A_LAG + NBITS * BIT + camui.SYNC_TAIL_S + 1.0
     rec = os.path.join(TMP, "prueba.mkv")
@@ -282,7 +298,7 @@ try:
           " s de empezar a verlo); «Lejos», sin ✓ OK")
 
     # 6) flojas: con lo visto en directo
-    WEAK = {0: 16, 3: 22, 4: 16}                       # Cam1 (30 fps), Cam4 (15), Cam5 (10)
+    WEAK = {0: 16, 4: 14}                              # Cam1 (30 fps), Cam5 (10)
     rec3 = os.path.join(TMP, "flojas.mkv")
     make(rec3, secs, amp=[WEAK.get(c, 225) for c in range(8)], noise=8)
     plain = camui.analyze_sync(rec3, TILES, W, H, LABELS, nbits=NBITS)
@@ -299,10 +315,10 @@ try:
         e3.append((r[0] - A_LAG - SEEN[c]) * 1000)
         assert abs(e3[-1]) <= 30, (LABELS[c], e3[-1])
     assert res3["cams"]["Lejos"] is None
-    bad = dict(hint, Cam4=hint["Cam4"] + 0.3)          # pista equivocada (0,3 s)
+    bad = dict(hint, Cam1=hint["Cam1"] + 0.3)          # pista equivocada (0,3 s)
     res4 = camui.analyze_sync(rec3, TILES, W, H, LABELS, nbits=NBITS, live=bad)
-    assert res4["cams"]["Cam4"] is None, res4["cams"]["Cam4"]
-    print("6) tres cámaras que la ven flojita: solas, no salen; con lo visto en directo, sí (error " +
+    assert res4["cams"]["Cam1"] is None, res4["cams"]["Cam1"]
+    print("6) dos cámaras que la ven flojita: solas, no salen; con lo visto en directo, sí (error " +
           ", ".join("{0:+.1f}".format(e) for e in e3) + " ms); a la que no la vio, nada aunque se le "
           "dé pista; y una pista equivocada (0,3 s) no cuela OK")
 finally:

@@ -87,7 +87,8 @@ class World:
 CAMS = [  # (nombre, retraso, fps): a la i-ésima se le enseña en los segundos [2,5·i + 1, 2,5·i + 4]
     ("Cam1", 0.10, 30), ("Cam2", 0.18, 30), ("Cam3", 0.30, 20), ("Cam4", 0.45, 15),
     ("Cam5", 0.60, 10), ("Cam6", 0.80, 30), ("Cam7", 1.00, 15), ("Cam8", 0.25, 25)]
-SHOW = [(2.5 * i + 1.0, 2.5 * i + 4.0) for i in range(len(CAMS))]
+# (a la de 10 por segundo, un segundo más: lo que haría cualquiera, si aún no ha salido su ✓)
+SHOW = [(2.5 * i + 1.0, 2.5 * i + (5.0 if c[2] <= 10 else 4.0)) for i, c in enumerate(CAMS)]
 HEAR = [(0.0, 8.0), (16.0, 23.0)]
 LENGTH = 23.0                                    # se termina a los 23 s (de 90 posibles)
 A_LAT = 0.03

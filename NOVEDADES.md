@@ -9,6 +9,9 @@
   - **Las cámaras lentas se quedaban por detrás.** Una webcam que da 10 imágenes por segundo deja cada una puesta
     una décima, y eso no se contaba: aun «sincronizada», iba unos 65 ms por detrás de una de 30. Ahora se mide lo
     que de verdad se ve en cada momento, y queda a unos 5 ms.
+  - **El parpadeo lleva un código nuevo, que no se confunde consigo mismo.** El de antes no se repetía entero, pero
+    dos segundos cualesquiera se parecían un 0,7 sobre 1 a otro momento, y a una cámara lenta le costaba saber cuál
+    era. El nuevo está buscado por ordenador: 0,5.
   - **La marca «✓ lista» sale antes y sin sobresaltos**: 2,5 s de media y 4 como mucho; antes, a veces 9 o nunca.
   - La pantalla del móvil que hace de claqueta a veces se quedaba sin medir: arreglado.
   - Vuelve a sincronizar una vez para aprovecharlo.
