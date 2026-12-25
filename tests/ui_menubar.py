@@ -146,14 +146,15 @@ try:
     add = submenu(app._menus["Cámaras"], "Añadir")
     got = labels(add)
     for it in ("Cámara de red", "Móvil o tableta", "Pantalla de este PC",
-               "Pantalla de otro ordenador", "Pantalla de un Android", "Pantalla de un iPhone/iPad"):
+               "Pantalla de otro ordenador", "Pantalla de un Android", "Pantalla de un iPhone/iPad («Duplicar pantalla»)",
+               "Pantalla de un iPhone/iPad u OBS"):
         assert any(x.startswith(it) for x in got), (it, got)
     add.invoke(entry(add, "Pantalla de un Android"))
     root.update()
     d = app._net_dlg
     assert d["name"].get() == "Android" and d["url"].get() == "http://", (d["name"].get(), d["url"].get())
     d["top"].destroy()
-    add.invoke(entry(add, "Pantalla de un iPhone/iPad"))
+    add.invoke(entry(add, "Pantalla de un iPhone/iPad u OBS"))
     root.update()
     d = app._net_dlg
     assert camui._is_listen_spec(d["url"].get()) and "Larix" in d["push_info"].cget("text")
