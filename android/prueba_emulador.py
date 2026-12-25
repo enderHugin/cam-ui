@@ -129,11 +129,13 @@ def from_list(name):
     new = lambda: [k for k in hub._sessions if k not in had and hub.latest(k)[1] > 5]
     accept(new)
     assert until(new, 30), "no llega nada desde la lista"
-    time.sleep(3)
-    a, b = shot(name + "_adb"), Image.open(io.BytesIO(hub.latest(new()[0])[0])).convert("RGB")
-    b.save(os.path.join(OUT, name + "_llega.png"))
-    assert like(a, b) < 12, like(a, b)
-    return new()[0]
+    for _i in range(8):                          # (la wifi del emulador se corta a ratos)
+        time.sleep(3)
+        a, b = shot(name + "_adb"), Image.open(io.BytesIO(hub.latest(new()[0])[0])).convert("RGB")
+        b.save(os.path.join(OUT, name + "_llega.png"))
+        if like(a, b) < 12:
+            return new()[0]
+    raise AssertionError(like(a, b))
 
 
 def stop_share():

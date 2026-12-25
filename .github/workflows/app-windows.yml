@@ -16,7 +16,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: pip install -q -r requirements.txt cryptography
-      - run: python tests/ui_app_red.py
+      - run: python -u tests/ui_app_red.py
         env:
           PYTHONUTF8: "1"
-          JAVA_TOOL_OPTIONS: ""

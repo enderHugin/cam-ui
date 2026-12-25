@@ -22,6 +22,7 @@ import json
 import time
 import shutil
 import socket
+import faulthandler
 import hashlib
 import subprocess
 import urllib.request
@@ -33,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import camui  # noqa: E402
 
+faulthandler.dump_traceback_later(400, exit=True)  # si se queda parada, que diga dónde
 HOME = os.path.join(HERE, "_ui_app_red_home")
 shutil.rmtree(HOME, ignore_errors=True)
 os.makedirs(HOME)
