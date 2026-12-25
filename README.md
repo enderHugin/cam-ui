@@ -134,7 +134,9 @@ cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para 
     el puerto UDP 8557; si hay cortafuegos en el PC, hay que dejarlo pasar. «Refrescar» los busca además uno
     a uno (TCP 8555), y «Añadir a mano», por su nombre o su IP. Desde la 1.3 (pack 78) se actualiza sola: mira
     `cam-ui-pantalla.json` en la web y, desde Android 12 y con un permiso que se da una vez, se instala sin
-    preguntar cuando no se está usando. También sirve
+    preguntar cuando no se está usando. Desde la 1.4 (pack 79) también hace de claqueta («Sincronizar», sin QR).
+    Desde la 1.5 (pack 80), «Compartir la cámara» manda la cámara del móvil y su micrófono desde la propia app:
+    sigue al cambiar de app y con el móvil apagado, y a la vez que la pantalla. También sirve
     ScreenStream (gratis, código abierto): en modo MJPEG basta añadir como cámara de red la
     dirección que enseña (`http://IP:8080`; cam-ui encuentra la imagen sola), o en modo RTSP
     `rtsp://IP:8554/screen`, también con su sonido.
