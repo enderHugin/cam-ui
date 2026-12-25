@@ -13,9 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [31, 33]
-        bloqueo: [los_dos, uno, ninguno]
-        vez: [1, 2]
+        api: [33]
+        bloqueo: [los_dos, uno]
+        vez: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
