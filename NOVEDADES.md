@@ -1,5 +1,19 @@
 # Novedades de cam-ui
 
+## pack 82 — 2026.12.26
+- **El sonido de «Sincronizar» lleva la hora dentro: un timecode que se lee al instante.** Idea de Jaime Luis Olguín
+  Mesina.
+  - Suenan tres tonos a la vez, cada uno en su octava. La octava dice de qué parte de la hora se trata, y la altura
+    dentro de ella, cuánto vale. No van a saltos: suben sin escalones, como las agujas de un reloj. La aguda da la
+    vuelta en 1 segundo; la de en medio, en 32 segundos, y la grave, en 17 minutos.
+  - Las agujas se corrigen entre sí: cada una dice por qué vuelta va la siguiente.
+  - Con oír un tercio de segundo, en cualquier momento, cam-ui sabe por dónde va la claqueta: no hace falta haber
+    oído el principio ni buscarla. En las pruebas (simuladas, con eco, voz y un altavoz que distorsiona), 95 de cada
+    100 vistazos dan la hora exacta, y se miran cinco por segundo.
+  - Por debajo sigue el silbido del pack 81, que no se repite: afina a centésimas de milisegundo y encuentra la
+    claqueta cuando casi no se oye.
+  - Al tocar en el móvil, el aviso sale enseguida, sin esperar a que el sonido esté preparado.
+
 ## pack 81 — 2026.12.25
 - **«Sincronizar» mide mucho más fino.**
   - **El sonido de la claqueta ya no es un pitido, sino un silbido que va de nota en nota y no se repite.**

@@ -116,8 +116,8 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
-APP_VERSION = "2026.12.25"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 81                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_VERSION = "2026.12.26"            # ha de coincidir con el archivo VERSION del repositorio
+APP_PACK = 82                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -6003,9 +6003,11 @@ function unlock() {
     }
   } catch (e) {}
 }
-// (pack 81) lo que suena: un silbido que va de nota en nota sin parar y no se repite. Lo mismo, muestra a
-// muestra, que calcula cam-ui para buscarlo en lo grabado (sync_sound)
-var tuneBuf = null;
+// (pack 82) lo que suena: un timecode (idea de Jaime Luis Olgu\u00edn Mesina). Tres tonos a la vez, uno por octava, que
+// suben sin escalones como las agujas de un reloj; en cualquier d\u00e9cima de segundo est\u00e1 la hora entera. Y por
+// debajo, un silbido que va de nota en nota y no se repite (pack 81). Lo mismo, muestra a muestra, que calcula cam-ui
+// para buscarlo en lo grabado (sync_sound)
+var tuneBuf = null, F0 = __CLOCK_F0__, HANDS = __CLOCK_HANDS__, LEVEL = __CLOCK_LEVEL__;
 function note(i) {
   var k = 0, m = CODE.length, o;
   for (var j = 0; j < 4; j++) { k = 2 * k + (CODE.charAt((7 * i + j) % m) === "1" ? 1 : 0); }
@@ -6015,21 +6017,33 @@ function note(i) {
 }
 function tune(rate) {
   var n = CODE.length, buf = ctx.createBuffer(1, Math.ceil(n * BIT * rate) + 1, rate), d = buf.getChannelData(0);
-  var P2 = 2 * Math.PI, turns = 0, s = 0, f0 = note(0);
-  for (var i = 0; i < n; i++) {
+  var P2 = 2 * Math.PI, turns = 0, s = 0, f0 = note(0), i, h, g = 1 - LEVEL;
+  for (i = 0; i < n; i++) {                                    // el silbido
     var f1 = note(i + 1), a = i * BIT, end = Math.min(d.length, Math.ceil((i + 1) * BIT * rate)), c = (f1 - f0) / (2 * BIT);
-    for (; s < end; s++) { var u = s / rate - a; d[s] = Math.sin(P2 * ((turns + (f0 + c * u) * u) % 1)); }
+    for (; s < end; s++) { var u = s / rate - a; d[s] = g * Math.sin(P2 * ((turns + (f0 + c * u) * u) % 1)); }
     turns = (turns + (f0 + f1) / 2 * BIT) % 1;
     f0 = f1;
+  }
+  g = LEVEL / HANDS.length;
+  for (h = 0; h < HANDS.length; h++) {                         // las agujas (la cuenta larga, cada 32 muestras)
+    var P = HANDS[h], C = F0 * Math.pow(2, h) * P / Math.LN2, whole = C % 1, S = 32, L = Math.LN2 / (P * rate);
+    for (s = 0; s < d.length; s += m) {
+      var t = s / rate / P, k = Math.floor(t), e = C * Math.pow(2, t - k), p = P2 * (((k * whole) % 1 + e - C) % 1),
+          w = P2 * e * L, q = w * L / 2,
+          m = Math.min(S, d.length - s, Math.max(1, Math.ceil((k + 1) * P * rate - s)));   // (sin pasar de la vuelta)
+      for (i = 0; i < m; i++) { d[s + i] += g * Math.sin(p + (w + q * i) * i); }
+    }
   }
   return buf;
 }
 go.onclick = function () {
   unlock();
-  if (!tuneBuf) { try { tuneBuf = tune(ctx.sampleRate); } catch (e) { tuneBuf = null; } }
   show(false);
   say("Preparando la grabación de prueba en el PC\\u2026");
   post("go", 0);
+  setTimeout(function () {                      // (en un móvil lento tarda un segundo: mientras, ya se ve el aviso)
+    if (!tuneBuf) { try { tuneBuf = tune(ctx.sampleRate); } catch (e) { tuneBuf = null; } }
+  }, 30);
 };
 stop.onclick = function () { finish(true); };
 // qué está sonando por el altavoz a la hora p (performance.now): la hora del reloj del sonido
@@ -6207,6 +6221,8 @@ def sync_page(token, pcname=None):
     return (_SYNC_HTML.replace("__SYNC_TOKEN__", token)
             .replace("__SYNC_CODE__", "".join(str(int(b)) for b in SYNC_CODE[:SYNC_MAX_BITS]))
             .replace("__SYNC_BIT__", repr(float(SYNC_BIT_S)))
+            .replace("__CLOCK_F0__", repr(CLOCK_F0)).replace("__CLOCK_HANDS__", json.dumps(CLOCK_HANDS))
+            .replace("__CLOCK_LEVEL__", repr(CLOCK_LEVEL))
             .replace("__SYNC_TONE__", str(int(SYNC_TONE_HZ)))
             .replace("__SYNC_COUNT__", str(int(SYNC_COUNTDOWN_S)))
             .replace("__SYNC_PCNAME__", json.dumps(pcname or _phonecam_pc_name()))
@@ -8251,12 +8267,31 @@ SYNC_CODE = [int(ch) for ch in bin(int(
 SYNC_MAX_BITS = min(len(SYNC_CODE), int(round(SYNC_MAX_S / SYNC_BIT_S)))
 
 
-# (pack 81) Lo que suena mientras: antes, un pitido de un solo tono (2500 Hz) en los trozos blancos. En una
-# habitación el eco de un solo tono se mezcla con él y la medida bailaba 5, 10 o 20 ms; y hacían falta 8 a 16 s
-# de escucha. Ahora es un silbido que va de nota en nota sin parar (tres octavas), y no se repite: se conoce
-# muestra a muestra, así que se busca en lo grabado la posición en la que, restándolo, menos queda (la idea de
-# «sumar la onda invertida»; con las cuentas hechas, es donde más se parecen). Con medio segundo basta, se
-# encuentra por debajo de una conversación, y queda a centésimas de milisegundo.
+# (pack 82) Lo que suena mientras: un timecode que se lee al instante. Idea de Jaime Luis Olguín Mesina (25 de
+# diciembre de 2026): la octava dice la posición de la cifra, y la altura dentro de ella, su valor; todas a la
+# vez, y con microtonos. Con los microtonos llevados al límite, el tono de cada octava sube sin escalones, como
+# la aguja de un reloj, y al llegar arriba vuelve a empezar: la de arriba da la vuelta en 1 s, la de en medio en
+# 32 s y la de abajo en 1024 s. La lenta dice por qué vuelta va la siguiente, así que en cualquier décima de
+# segundo está la hora entera (de 0 a 17 minutos), sin buscar nada y sin haber oído el principio.
+# (pack 81) Y como la onda se conoce muestra a muestra, después se busca la posición en la que, restándola de lo
+# grabado, menos queda (con las cuentas hechas, donde más se parecen): centésimas de milisegundo.
+CLOCK_F0 = 880.0                          # Hz donde empieza la primera octava (acaba la tercera en 7040)
+CLOCK_HANDS = (1024.0, 32.0, 1.0)         # segundos que tarda en dar la vuelta cada aguja, de grave a aguda
+CLOCK_LOOK_S = (0.36, 0.2, 0.12)          # lo que se mira de cada una para leer la hora (las lentas se
+                                          # distinguen peor en poco rato, y pueden esperar)
+
+
+def clock_turns(t, hand):
+    """Las vueltas (ciclos) que lleva dadas el tono de esa aguja a la hora t (s)."""
+    P = CLOCK_HANDS[hand]
+    c = CLOCK_F0 * 2.0 ** hand * P / math.log(2.0)
+    t = np.asarray(t, dtype=np.float64)
+    k = np.floor(t / P)
+    return np.mod(k * np.mod(c, 1.0), 1.0) + c * (2.0 ** (t / P - k) - 1.0)
+
+
+# (pack 82) Por debajo del timecode sigue el silbido del pack 81, que va de nota en nota y no se repite nunca: el
+# timecode dice la hora al instante, y él, cuando se oye muy flojo o medio segundo, dónde encaja toda la onda.
 SYNC_NOTES = [880.0 * 2 ** (o + d / 12.0) for o in range(3) for d in (0, 2, 4, 7, 9)] + [7040.0]
 
 
@@ -8268,17 +8303,84 @@ def _sync_tune(n):
     return np.array([SYNC_NOTES[sum(code[(7 * i + j) % m] << (3 - j) for j in range(4))] for i in range(n + 1)])
 
 
-def sync_sound(t, nbits=None):
-    """Lo que suena en la claqueta (-1 a 1) a cada hora t (s desde el primer trozo): de una nota a la
-    siguiente, deslizándose, sin saltos."""
-    n = SYNC_MAX_BITS if nbits is None else int(nbits)
-    t = np.asarray(t, dtype=np.float64)
+CLOCK_LEVEL = 0.66                        # cuánto del volumen es el timecode; lo demás, el silbido
+
+
+def _sync_whistle(t, n):
+    """El silbido a cada hora t (s): de una nota a la siguiente, deslizándose, sin saltos."""
     f = _sync_tune(n)
     ph = np.concatenate([[0.0], np.cumsum((f[:-1] + f[1:]) / 2.0) * SYNC_BIT_S])     # vueltas dadas
     k = np.clip((t / SYNC_BIT_S).astype(np.int64), 0, n - 1)
     u = t - k * SYNC_BIT_S
-    y = np.sin(2 * np.pi * (ph[k] + f[k] * u + (f[k + 1] - f[k]) * u * u / (2 * SYNC_BIT_S)))
+    return np.sin(2 * np.pi * (ph[k] + f[k] * u + (f[k + 1] - f[k]) * u * u / (2 * SYNC_BIT_S)))
+
+
+def sync_sound(t, nbits=None):
+    """Lo que suena en la claqueta (-1 a 1) a cada hora t (s desde el primer trozo): las tres agujas del
+    timecode a la vez, y el silbido. La página hace lo mismo, muestra a muestra (ver tune en _SYNC_HTML)."""
+    n = SYNC_MAX_BITS if nbits is None else int(nbits)
+    t = np.asarray(t, dtype=np.float64)
+    tt = np.clip(t, 0.0, n * SYNC_BIT_S)
+    y = CLOCK_LEVEL * sum(np.sin(2 * np.pi * clock_turns(tt, h)) for h in range(len(CLOCK_HANDS))) / len(CLOCK_HANDS)
+    y = y + (1.0 - CLOCK_LEVEL) * _sync_whistle(tt, n)
     return np.where((t >= 0) & (t < n * SYNC_BIT_S), y, 0.0)
+
+
+_clock_tables = {}
+
+
+def _clock_table(sr):
+    """Para leer la hora: cómo suena cada aguja en un rato de CLOCK_LOOK_S, según por dónde acabe."""
+    if sr not in _clock_tables:
+        tabs = []
+        for h, P in enumerate(CLOCK_HANDS):
+            n = int(round(CLOCK_LOOK_S[h] * sr))
+            tt = (np.arange(n) - n + 1) / float(sr)
+            F = CLOCK_F0 * 2.0 ** h
+            pos = np.arange(384 * 2 ** h) / (384.0 * 2 ** h)
+            f = F * 2.0 ** np.mod(pos[:, None] + tt[None, :] / P, 1.0)
+            ph = np.cumsum(f, axis=1) / sr
+            tabs.append((pos, np.exp(-2j * np.pi * ph).astype(np.complex64), n, np.hanning(n).astype(np.float32)))
+        _clock_tables[sr] = tabs
+    return _clock_tables[sr]
+
+
+def clock_read(x, sr, step=0.1):
+    """Lee la hora del timecode en un sonido, sin saber nada más: [(segundo de x, hora que decía, claridad de
+    0 a 1)], una lectura cada step segundos. Cada una sale solo de lo anterior: CLOCK_LOOK_S."""
+    tabs = _clock_table(sr)
+    first, most = tabs[-1][2], max(t[2] for t in tabs)
+    x = np.concatenate([np.zeros(most - first, np.float32), np.asarray(x, dtype=np.float32)])
+    ends = np.arange(most, len(x) + 1, max(1, int(round(step * sr))))
+    out = []
+    for b0 in range(0, len(ends), 256):
+        e = ends[b0:b0 + 256]
+        got = []
+        for h, (pos, T, n, win) in enumerate(tabs):             # cuánto de lo que suena en esa octava es la aguja
+            F = CLOCK_F0 * 2.0 ** h
+            X = np.stack([x[k - n:k] for k in e], axis=1) * win[:, None]
+            S = np.abs(np.fft.rfft(X, axis=0)) ** 2
+            fr = np.fft.rfftfreq(n, 1.0 / sr)
+            band = S[(fr >= 0.94 * F) & (fr <= 2.12 * F)].sum(axis=0) * 2.0 / n + 1e-20
+            E = np.abs(T @ X.astype(np.complex64)) ** 2 / (band * float((win * win).sum()) / 2.0 + 1e-20) / 2.0
+            got.append(np.minimum(E, 1.0))
+        for i in range(len(e)):
+            pos, E = tabs[-1][0], got[-1][:, i]
+            best = (-1.0, 0.0)
+            for j in np.argsort(-E)[:6]:
+                t, q = pos[j] * CLOCK_HANDS[-1], [E[j]]
+                for h in range(len(CLOCK_HANDS) - 2, -1, -1):  # la aguja más lenta dice qué vuelta es
+                    P, Pf, m = CLOCK_HANDS[h], CLOCK_HANDS[h + 1], len(tabs[h][0])
+                    ts = np.arange(int(round(P / Pf))) * Pf + t
+                    v = got[h][np.round(ts / P * m).astype(np.int64) % m, i]
+                    k = int(np.argmax(v))
+                    t = float(ts[k])
+                    q.append(v[k])
+                q = float(np.prod(np.maximum(q, 0.0)) ** (1.0 / len(q)))
+                if q > best[0]:
+                    best = (q, t)
+            out.append(((e[i] - 1 - (most - first)) / float(sr), best[1], best[0]))
+    return out
 
 
 def _sync_match(x, s, sr):
@@ -8295,50 +8397,81 @@ def _sync_match(x, s, sr):
     return np.abs(np.fft.irfft(C, n)[:len(x)])
 
 
+def _clock_start(x, sr, T, info):
+    """Dónde empieza la claqueta, leyendo la hora cinco veces por segundo: cada lectura dice cuándo empezó, y las
+    buenas dicen todas lo mismo. La muestra, a 10 ms, o None."""
+    R = np.array([(s, h, q) for s, h, q in clock_read(x, sr, 0.2) if q > 0.12 and 0 <= h <= T + 0.1])
+    if len(R) < 2:
+        return None
+    start = R[:, 0] - R[:, 1]
+    same = np.abs(start[:, None] - start[None, :]) < 0.015
+    good = same[int(np.argmax(same @ R[:, 2]))]
+    rest = max([0.0] + [R[same[i] & ~good, 2].sum() for i in np.nonzero(~good)[0]])
+    info["lecturas"] = "{0} de {1}".format(int(good.sum()), len(R))
+    info["claridad"] = round(float(np.median(R[good, 2])), 2)
+    if good.sum() < 2 or R[good, 2].sum() < 2.0 * rest:
+        return None
+    return int(round(float(np.median(start[good])) * sr))
+
+
+def _sound_start(x, sr, n, info):
+    """Lo mismo cuando se oye demasiado flojo para leer la hora: buscar el silbido, que no se repite, entero y en
+    ratos de 4 s (con todo de golpe, si solo se oye un segundo, lo demás es ruido). Más lento, pero lo encuentra
+    por debajo del ruido."""
+    s = _sync_whistle(np.arange(int(n * SYNC_BIT_S * sr)) / float(sr), n)
+    L4, near = 4 * sr, int(0.05 * sr)
+    best = (0.0, 0)
+    for a in [None] + (list(range(0, len(s) - L4 // 2, L4)) if len(s) > 2 * L4 else []):
+        if a is not None and best[0] > 2.0:                    # (con todo de golpe ha salido claro)
+            break
+        c = _sync_match(x, s if a is None else s[a:a + L4], sr)
+        j = int(np.argmax(c))
+        far = max(float(c[:max(0, j - near)].max()) if j > near else 0.0,
+                  float(c[j + near:].max()) if j + near < len(c) else 0.0)
+        q = c[j] / max(far, 1e-12)
+        if q > best[0]:
+            best = (q, j - (a or 0))
+    info["claridad_onda"] = round(float(best[0]), 1)
+    return best[1] if best[0] >= SOUND_CLEAR else None
+
+
+SOUND_CLEAR = 1.4                         # cuánto ha de sobresalir de lo demás, para creérselo
+
+
 def sync_sound_lag(t0, x, sr, nbits=None, info=None):
     """Dónde empieza el sonido de la claqueta (sync_sound) en lo grabado: (hora, segundos oídos,
     desacuerdo en s entre trozos), o None (en info["why"], por qué). Vale que solo se oiga un rato."""
     info = {} if info is None else info
-    if x is None or t0 is None or len(x) < sr:
+    if x is None or t0 is None or len(x) < sr // 2:
         info["why"] = "sin sonido"
         return None
     x = np.asarray(x, dtype=np.float64)
     n = SYNC_MAX_BITS if nbits is None else int(nbits)
-    s = sync_sound(np.arange(int(n * SYNC_BIT_S * sr)) / float(sr), n)
-    # 1) a lo grande: en ratos de 4 s (con todo de golpe, si solo se oye un segundo, lo demás es ruido)
-    L4, near = 4 * sr, int(0.05 * sr)
-    best = (0.0, 0, 0)
-    c = _sync_match(x, s, sr)
-    cands = [(c, 0)]
-    if len(s) > 2 * L4:
-        cands += [(None, a) for a in range(0, len(s) - L4 // 2, L4)]
-    for c, a in cands:
-        if c is None:                                          # (solo si con todo de golpe no sale claro)
-            if best[0] > 2.0:
-                break
-            c = _sync_match(x, s[a:a + L4], sr)
-        j = int(np.argmax(c))
-        k = c[j]
-        far = max(float(c[:max(0, j - near)].max()) if j > near else 0.0,
-                  float(c[j + near:].max()) if j + near < len(c) else 0.0)
-        q = k / max(far, 1e-12)
-        if q > best[0]:
-            best = (q, j - a, a)
-    info["claridad"] = round(best[0], 1)
-    if best[0] < 1.4:
+    T = n * SYNC_BIT_S
+    # 1) dónde, a 10 ms
+    L0 = _clock_start(x, sr, T, info)
+    if L0 is None:
+        L0 = _sound_start(x, sr, n, info)
+    if L0 is None:
         info["why"] = "no se oye la claqueta"
         return None
-    L0 = best[1]
-    # 2) segundo a segundo: dónde cae en cada uno
-    M = int(0.02 * sr)
-    rows = []
-    for w0 in range(0, len(s) - sr // 2, sr // 2):
-        a = L0 + w0 - M
-        if a < 0 or a + sr + 2 * M > len(x):
-            continue
-        c = _sync_match(x[a:a + sr + 2 * M], s[w0:w0 + sr], sr)[:2 * M + 1]
-        rows.append(c / (float(np.median(c)) + 1e-12))
-    rows = [c for c in rows if c.max() > 9]                    # (el ruido solo no pasa de 7)
+    # 2) muestra a muestra, segundo a segundo, en los que se oye (o de 4 en 4, si es muy floja). Con lo que más
+    # cambia, el silbido y la aguja rápida: las lentas, tan quietas, no afinan
+    M = int(0.05 * sr)                                         # (la hora leída puede ser la del eco)
+    for W, step in ((sr, 0.5), (4 * sr, 2.0)):
+        rows = []
+        for w0 in np.arange(0.0, T - 0.4, step):
+            a = L0 + int(round(w0 * sr)) - M
+            if a < 0 or a + W + 2 * M > len(x):
+                continue
+            tt = np.clip((a + M - L0 + np.arange(W)) / float(sr), 0.0, T)
+            s = (1.0 - CLOCK_LEVEL) * _sync_whistle(tt, n) + \
+                CLOCK_LEVEL / len(CLOCK_HANDS) * np.sin(2 * np.pi * clock_turns(tt, len(CLOCK_HANDS) - 1))
+            c = _sync_match(x[a:a + W + 2 * M], s, sr)[:2 * M + 1]
+            rows.append(c / (float(np.median(c)) + 1e-12))
+        rows = [c for c in rows if c.max() > 9]                # (el ruido solo no pasa de 7)
+        if rows:
+            break
     if not rows:
         info["why"] = "oída muy poco rato"
         return None
@@ -8362,11 +8495,8 @@ def sync_sound_lag(t0, x, sr, nbits=None, info=None):
         return None
     d = float(np.median(off))
     spread = float(np.median(np.abs(np.asarray(off) - d)))
-    if len(off) < 4 and best[0] < 2.0:                         # medio segundo suelto puede parecerse a otro
-        info["why"] = "oída muy poco rato"
-        return None
-    info["oidos"], info["desacuerdo_ms"] = round(len(off) / 2.0, 1), round(spread * 1000, 3)
-    return t0 + L0 / float(sr) + d, max(0.5, len(off) / 2.0), spread
+    info["oidos"], info["desacuerdo_ms"] = round(len(off) * step, 1), round(spread * 1000, 3)
+    return t0 + L0 / float(sr) + d, len(off) * step, spread
 
 
 def _sync_on_time(code, bit):
