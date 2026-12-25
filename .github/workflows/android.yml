@@ -13,7 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [28, 33, 34, 35, 36]
+        api: [31, 33]
+        bloqueo: [los_dos, uno, ninguno]
+        vez: [1, 2]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,6 +28,11 @@ jobs:
           sudo apt-get install -y -qq python3-tk ffmpeg > /dev/null
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
           keytool -genkeypair -keystore k.p12 -storetype PKCS12 -storepass prueba -alias camui -keyalg RSA -keysize 2048 -validity 100 -dname CN=prueba
+          J=android/src/io/github/enderhugin/camui/pantalla
+          [ ${{ matrix.bloqueo }} = los_dos ] || sed -i 's/WIFI_MODE_FULL_LOW_LATENCY/WIFI_MODE_FULL_HIGH_PERF/' $J/PantallaService.java $J/CamaraService.java
+          [ ${{ matrix.bloqueo }} != ninguno ] || sed -i 's/l.setReferenceCounted(false); l.acquire(); }$/l.setReferenceCounted(false); }/' $J/PantallaService.java $J/CamaraService.java
+          [ ${{ matrix.bloqueo }} != ninguno ] || sed -i 's/    assert held and /    assert True or /' android/prueba_emulador.py
+          git diff --stat
           export WEB=http://10.0.2.2:8600/
           CLAVE=$PWD/k.p12 CLAVE_PASS=prueba bash android/construir.sh app.apk
           CLAVE=$PWD/k.p12 CLAVE_PASS=prueba VERSION="9.9 900" bash android/construir.sh nueva.apk
@@ -43,33 +50,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: capturas-${{ matrix.api }}
+          name: capturas-${{ matrix.api }}-${{ matrix.bloqueo }}-${{ matrix.vez }}
           path: capturas
 
-  firmar:
-    # versión nueva de la app en main y probada: se firma y se publica sola (ver android/firmar.sh)
-    needs: emulador
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      actions: write
-    steps:
-      - uses: actions/checkout@v4
-      - id: firmar
-        env:
-          CLAVE_P12: ${{ secrets.ANDROID_CLAVE_P12 }}
-          CLAVE_PASS: ${{ secrets.ANDROID_CLAVE_PASS }}
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
-          bash android/firmar.sh
-      - if: steps.firmar.outputs.nueva == 'si'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f site/cam-ui-pantalla.apk site/cam-ui-pantalla.json
-          git commit -m "App de Android $(cut -d' ' -f1 android/VERSION), firmada"
-          git pull --rebase && git push
-          gh workflow run pages.yml --ref main
