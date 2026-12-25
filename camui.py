@@ -6007,11 +6007,30 @@ function heardAt(p) {
   if (ctx.getOutputTimestamp) {
     var ts = ctx.getOutputTimestamp();
     if (ts && ts.performanceTime > 0 && ts.contextTime > 0) {
-      return ts.contextTime + (p - ts.performanceTime) / 1000;
+      var h = ts.contextTime + (p - ts.performanceTime) / 1000;
+      // (hay navegadores que la dan mal; con ella, sonaba pero no parpadeaba: solo si es creíble)
+      if (Math.abs(h - ctx.currentTime - (p - performance.now()) / 1000) < 1.5) { return h; }
     }
   }
   var lat = ctx.outputLatency || ctx.baseLatency || 0;
   return ctx.currentTime + (p - performance.now()) / 1000 - lat;
+}
+// por qué segundo de la claqueta va, a la hora p: por el reloj del sonido, que es el que manda; pero si se
+// para (una llamada, otra app que se queda el sonido), por el de la página: que no deje de parpadear
+function clapAt(p) {
+  var now = performance.now(), a = playing, wall = (p - a.p0) / 1000;
+  if (!a.mute) {
+    if (ctx.currentTime !== a.ct) { a.ct = ctx.currentTime; a.moved = now; }
+    if (now - a.moved < 350) {
+      var t = heardAt(p) - a.t0;
+      if (a.moved === now) { a.off = t - wall; }   // (lo que van uno respecto al otro)
+      return t;
+    }
+    a.mute = true;
+    msg.textContent = "Este m\u00f3vil se ha quedado sin sonido (\u00bfuna llamada?): sigue ense\u00f1ando la " +
+      "pantalla, que las c\u00e1maras se miden igual.";
+  }
+  return wall + a.off;
 }
 function countdown(run) {
   emitting = true;
@@ -6044,7 +6063,8 @@ function play(run) {
   }
   var end = t0 + n * BIT;
   o.start(t0 - 0.05); o.stop(end + 0.05);
-  playing = {run: run, t0: t0, end: end, osc: o, gain: g, n: n};
+  playing = {run: run, t0: t0, end: end, osc: o, gain: g, n: n, mute: false, ct: ctx.currentTime,
+             moved: performance.now(), p0: performance.now() + (t0 - ctx.currentTime) * 1000, off: 0};
   post("started", run);
   big.className = "quiet"; ui.className = "quiet";
   say("Enseña esta pantalla a cada cámara, 3 o 4 segundos a cada una (en el PC sale \\u2713 " +
@@ -6057,11 +6077,11 @@ function play(run) {
     if (last) { frameMs = 0.9 * frameMs + 0.1 * Math.min(50, now - last); }
     last = now;
     // lo que se dibuja ahora se ve en el próximo refresco y dura uno: el trozo de su mitad
-    var t = heardAt(now + 1.5 * frameMs) - t0, i = Math.floor(t / BIT);
+    var t = clapAt(now + 1.5 * frameMs), i = Math.floor(t / BIT);
     flash.style.display = (i >= 0 && i < n && CODE.charAt(i) === "1") ? "block" : "none";
-    var left = Math.ceil(end - ctx.currentTime);
+    var left = Math.ceil(n * BIT - t);
     big.textContent = left > 0 ? left : "";
-    if (ctx.currentTime < end + 0.2) { requestAnimationFrame(frame); return; }
+    if (t < n * BIT + 0.2) { requestAnimationFrame(frame); return; }
     finish(false);
   }
   requestAnimationFrame(frame);
@@ -6069,7 +6089,8 @@ function play(run) {
 function finish(early) {
   if (!playing) { return; }
   var p = playing, now = ctx.currentTime;
-  var bits = early ? Math.max(0, Math.min(p.n, Math.floor((now - p.t0) / BIT))) : p.n;
+  var bits = early ? Math.max(0, Math.min(p.n, Math.floor(
+    (p.mute ? clapAt(performance.now()) : now - p.t0) / BIT))) : p.n;
   playing = null;
   if (early) {
     try { p.gain.gain.cancelScheduledValues(now); p.gain.gain.setValueAtTime(0, now); } catch (e) {}
@@ -6085,7 +6106,7 @@ function finish(early) {
 function poll() {
   // por qué segundo de la claqueta va, visto y oído (para las pantallas compartidas: ver SyncPainter)
   var pos = playing ? "&run=" + playing.run + "&pos=" +
-            ((heardAt(performance.now()) - playing.t0) * 1000).toFixed(1) : "";
+            (clapAt(performance.now()) * 1000).toFixed(1) : "";
   fetch("/sync/state?t=" + TOKEN + (unlocked && !emitting ? "&ready=1" : "") + pos, {cache: "no-store"})
     .then(function (r) {
       if (r.status === 403) { closed = true; return null; }
@@ -6097,7 +6118,7 @@ function poll() {
       drawDevs(st.devs);                                     // cuántas faltan, y cómo van
       if (emitting) {
         if (st.state === "terminando" && playing) { finish(true); }
-        else if (playing && st.msg && !st.devs) { msg.textContent = st.msg; }  // «Listas 5 de 8...»
+        else if (playing && !playing.mute && st.msg && !st.devs) { msg.textContent = st.msg; }  // «Listas 5 de 8...»
         return;
       }
       if (st.state === "grabando" && st.run !== runSeen) {

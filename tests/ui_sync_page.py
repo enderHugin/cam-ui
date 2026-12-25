@@ -6,7 +6,10 @@ toca «Empezar», y aquí se hace de PC: al «go» se pone a grabar, se apunta �
 le pide que termine («terminando», como el botón «Terminar» del PC) y se apunta «done» con los
 trozos que llegó a dar. En la página se anota, refresco a refresco, cuándo está la pantalla en
 blanco: los cambios blanco/negro tienen que caer donde los del código (SYNC_CODE, a SYNC_BIT_S
-cada trozo), ± un refresco de pantalla; y al acabar, la página enseña lo que dice el PC."""
+cada trozo), ± un refresco de pantalla; y al acabar, la página enseña lo que dice el PC.
+
+(pack 78) Y sigue parpadeando, a su hora, aunque el navegador dé mal la hora del sonido, o el móvil corte el
+sonido a media claqueta o desde el principio (una llamada): el parpadeo iba atado a ese reloj y se paraba."""
 import os
 import sys
 import json
@@ -33,7 +36,7 @@ STOP_AFTER = 12.0                                     # «Terminar» en el PC a 
 NODE_JS = r"""
 const { chromium } = require('playwright');
 (async () => {
-  const url = process.argv[1];
+  const url = process.argv[1], fault = process.argv[2] || '';
   const browser = await chromium.launch({args: ['--autoplay-policy=no-user-gesture-required']});
   const ctx = await browser.newContext({ignoreHTTPSErrors: true});
   const page = await ctx.newPage();
@@ -46,6 +49,9 @@ const { chromium } = require('playwright');
         const on = f.style.display === 'block';
         if (on !== last) { window.__flash.push([now, on]); last = on; }
       }
+      if (document.getElementById('ui') && document.getElementById('ui').className === 'quiet') {
+        window.__during = document.getElementById('msg').textContent;
+      }
       const h = document.querySelector('#devs .h');
       if (h && document.getElementById('ui').className === 'quiet' && !window.__devsQuiet &&
           h.textContent.indexOf('Faltan') === 0) {
@@ -55,6 +61,25 @@ const { chromium } = require('playwright');
     };
     requestAnimationFrame(tick);
   });
+  await page.addInitScript((fault) => {
+    const AC = window.AudioContext;
+    if (fault === 'hora') {                    // una hora del sonido que no es
+      AC.prototype.getOutputTimestamp = function () { return {contextTime: 5, performanceTime: 9e8}; };
+    }
+    if (fault === 'corte' || fault === 'mudo') {
+      AC.prototype.getOutputTimestamp = undefined;       // (como en un iPhone: solo se sabe por currentTime)
+      window.AudioContext = function (o) {
+        const c = new AC(o), real = c.suspend.bind(c);
+        const cut = () => { c.resume = () => Promise.resolve(); real(); };
+        const iv = setInterval(() => {
+          const ui = document.getElementById('ui'), quiet = ui && ui.className === 'quiet';
+          if (fault === 'mudo' && document.getElementById('big').textContent === '1') { clearInterval(iv); cut(); }
+          if (fault === 'corte' && quiet) { clearInterval(iv); setTimeout(cut, 3000); }
+        }, 20);
+        return c;
+      };
+    }
+  }, fault);
   await page.goto(url);
   const title = await page.textContent('#title');
   await page.click('#go');
@@ -62,6 +87,7 @@ const { chromium } = require('playwright');
                              null, {timeout: 90000});
   const out = await page.evaluate(() => ({
     flashes: window.__flash,
+    during: window.__during || '',
     origin: performance.timeOrigin,
     msg: document.getElementById('msg').textContent,
     devsHead: (document.querySelector('#devs .h') || {}).textContent || null,
@@ -96,7 +122,54 @@ s_.close()
 hub = camui.PhoneCamHub(deque(), deque())
 hub.start(port=PORT)
 b = hub.sync
+
+
+def broken(fault):
+    """La claqueta con esa avería: (cambios que tenían que verse, los que se vieron a su hora)."""
+    out, bits, t_stop = {}, [0], None
+    url_ = "https://127.0.0.1:{0}/sync?t={1}".format(PORT, b.open())
+
+    def run_():
+        r_ = subprocess.run(["node", "-e", NODE_JS, url_, fault], capture_output=True, text=True, timeout=150, cwd=HERE)
+        out["o"] = r_.stdout + r_.stderr
+    th_ = threading.Thread(target=run_, daemon=True)
+    th_.start()
+    while th_.is_alive():
+        for kind, _run, t, extra in b.take():
+            if kind == "go":
+                b.set("grabando", new_run=True)
+            elif kind == "started":
+                t_stop = time.time() + STOP_AFTER
+            elif kind == "done":
+                bits[0] = extra or 0
+                b.set("hecho", "Prueba hecha")
+        if t_stop and time.time() > t_stop:
+            t_stop = None
+            b.set("terminando")
+            t_done = time.time() + 8              # (si la página se ha quedado parada, tampoco termina)
+        if b.state == "terminando" and time.time() > t_done:
+            b.set("hecho", "Prueba hecha")
+        time.sleep(0.05)
+    line_ = [l for l in out["o"].splitlines() if l.startswith("RESULT ")]
+    assert line_, out["o"][-1500:]
+    res_ = json.loads(line_[0][7:])
+    n = int(STOP_AFTER / BIT) - 3
+    want_ = [(k * BIT, CODE[k] == 1) for k in range(1, n) if CODE[k] != CODE[k - 1]]
+    got_ = [(t / 1000.0, on) for t, on in res_["flashes"]]
+    best = 0
+    for t0_ in [t - w for t, on in got_ for w, o in want_[:12] if o == on] or [0]:    # (dónde encaja)
+        best = max(best, sum(1 for w, o in want_ if any(o == on and abs(t - t0_ - w) < 0.05 for t, on in got_)))
+    return len(want_), best, res_["during"]
+
+
 try:
+    for fault, what, least in (("hora", "el navegador da mal la hora del sonido", 0.98),
+                               ("corte", "el móvil corta el sonido a media claqueta", 0.9),
+                               ("mudo", "el móvil no deja sonar desde el principio", 0.9)):
+        n_, k_, said = broken(fault)
+        assert k_ >= least * n_, (fault, n_, k_, said)
+        assert ("sin sonido" in said) == (fault != "hora"), (fault, said)
+        print("0) {0}: sigue parpadeando ({1} de {2} cambios, a su hora) OK".format(what, k_, n_))
     token = b.open()
     url = "https://127.0.0.1:{0}/sync?t={1}".format(PORT, token)
     out = {}

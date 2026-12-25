@@ -10,6 +10,9 @@
   los PC a los que el router no deja contestar, y dice si un cam-ui es antiguo y hay que actualizarlo.
 - **«Añadir a mano»**: el nombre o la IP del PC, si no sale solo.
 - Dos PC con la carpeta de cam-ui copiada de uno a otro ya salen los dos en la app.
+- **La claqueta de «Sincronizar» a veces sonaba pero no parpadeaba.** El parpadeo va con el reloj del sonido, y hay
+  navegadores que lo dan mal, o móviles que cortan el sonido (una llamada). Ahora sigue parpadeando a su hora, y
+  si el móvil se ha quedado sin sonido, lo dice.
 - **La versión, a la vista en todas partes**: en el título de la ventana y en la barra de abajo de cam-ui, en el
   icono de la bandeja, en las páginas del móvil y de «En la red», en la app (la suya y la de cada PC), en la web
   y con `camui.py --version`.

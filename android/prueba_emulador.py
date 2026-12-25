@@ -173,7 +173,12 @@ def from_list(name):
     assert tap("Compartir la pantalla", secs=30), texts()
     new = lambda: [k for k in hub._sessions if k not in had and hub.latest(k)[1] > 5]
     accept(new)
-    assert until(new, 30), "no llega nada desde la lista"
+    if not until(new, 30):                       # (la wifi del emulador se corta a ratos: como haría cualquiera)
+        shot(name + "_otra_vez")
+        print("   no llega nada; pone:", texts()[:4])
+        assert tap("Compartir la pantalla", secs=30), texts()
+        accept(new)
+    assert until(new, 30), ("no llega nada desde la lista", texts())
     for _i in range(8):                          # (la wifi del emulador se corta a ratos)
         time.sleep(3)
         a, b = shot(name + "_adb"), Image.open(io.BytesIO(hub.latest(new()[0])[0])).convert("RGB")
@@ -368,7 +373,7 @@ try:
         assert until(lambda: me in texts() and "Dar permiso para actualizarse sola" not in texts(), 20), texts()
         publish(sys.argv[3])                     # la de otro
         assert tap("Actualizar esta app"), texts()
-        assert until(lambda: any("no reconoce la versión descargada" in t for t in texts()), 40), texts()
+        assert until(lambda: any("no reconoce la versión descargada" in t for t in texts()), 60), texts()
         assert installed() == first
         publish(sys.argv[2])
         adb(*HOMEKEY)

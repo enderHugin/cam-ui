@@ -106,9 +106,18 @@ public final class Actualizar extends JobService {
 
     private static final class Fallo extends IOException { Fallo(String m) { super(m); } }
 
+    /** (por wifi, una conexión puede perderse sin más: tres intentos) */
     private static byte[] bajar(String que, int max) throws IOException {
+        for (int k = 1; ; k++) {
+            try { return bajar1(que, max); }
+            catch (Fallo e) { throw e; }
+            catch (IOException e) { if (k == 3) throw e; try { Thread.sleep(1000 * k); } catch (InterruptedException x) { throw e; } }
+        }
+    }
+
+    private static byte[] bajar1(String que, int max) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL(Web.BASE + que + "?t=" + System.currentTimeMillis()).openConnection();
-        h.setConnectTimeout(15000);
+        h.setConnectTimeout(8000);
         h.setReadTimeout(20000);
         h.setUseCaches(false);
         try {
