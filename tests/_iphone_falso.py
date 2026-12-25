@@ -27,8 +27,11 @@ EPOCH = 2208988800
 T0 = time.time() - 1000.0
 # 480 muestras (12 ondas de 1102,5 Hz, estéreo) en AAC-ELD, hechas con libfdk-aac con la misma configuración
 # que un iPhone (f8e85000): puestas una detrás de otra, un tono seguido
-ELD = base64.b64decode("Wn62UZBgFW+XofXEi1UBXGLp+CxL5GmfsXrRFuAIioE8R6nIe+rxG6ipU4VITTqnY3N3au3eLurdV4zjuGxPIeeht/o6"
-                       "89KWqZItYudt+xlSVNnJWAFg")
+ELD = base64.b64decode(
+    "gf///Ah9t1EQgGEIDZvlg444ClKAvbrp+CxL5GmfsXrRFuAIw84T4T9KiH3J25HaTyNEf4riWI6p2Nzd2r+F+/dld07NzVw2J5Dz0Nv9HXnp"
+    "S1TQC1i5237GVJU2XUt3AiwA+EIUtLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0"
+    "tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0tLS0"
+    "tLS0tLS0tLS0tLS0tLS0tLSg")
 
 
 def _sha(*a):
@@ -46,10 +49,12 @@ def _ntp(t):
 def h264(w, h, color, n=4, ffmpeg="ffmpeg"):
     """(sps, pps, [imagen]) de n imágenes de ese color con una franja blanca arriba a la izquierda."""
     out = subprocess.run([ffmpeg, "-v", "error", "-f", "lavfi", "-i",
-                          "color=c={0}:s={1}x{2}:r=30,drawbox=0:0:{3}:{4}:white:t=fill,noise=alls=10:allf=t".format(
+                          "color=c={0}:s={1}x{2}:r=30,drawbox=0:0:{3}:{4}:white:t=fill,noise=alls=10:allf=t,"
+                          "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p".format(
                               color, w, h, w // 2, h // 8),
                           "-frames:v", str(n), "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-                          "-pix_fmt", "yuv420p", "-x264-params", "slices=1:sliced-threads=0:threads=1:aud=0", "-f", "h264", "-"],
+                          "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709",
+                          "-color_range", "tv", "-x264-params", "slices=1:sliced-threads=0:threads=1:aud=0", "-f", "h264", "-"],
                          capture_output=True, check=True).stdout
     nals = [x for x in out.replace(b"\0\0\0\1", b"\0\0\1").split(b"\0\0\1") if x]
     sps = next(x for x in nals if x[0] & 31 == 7)
@@ -63,6 +68,7 @@ class IPhone:
         self.s = socket.create_connection((host, port), 5)
         self.s.settimeout(8)
         self.f = self.s.makefile("rb")
+        self.lk = threading.Lock()
         self.alive, self.t0 = True, T0         # su reloj: desde que se encendió
         self.tim = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.tim.bind(("0.0.0.0", 0))
@@ -85,6 +91,10 @@ class IPhone:
                 return
 
     def req(self, method, url, body=b"", ctype="application/octet-stream"):
+        with self.lk:
+            return self._req(method, url, body, ctype)
+
+    def _req(self, method, url, body, ctype):
         self.cseq += 1
         self.s.sendall("{0} {1} RTSP/1.0\r\nCSeq: {2}\r\nUser-Agent: AirPlay/665.13.1\r\nContent-Type: {3}\r\n"
                        "Content-Length: {4}\r\n\r\n".format(method, url, self.cseq, ctype, len(body)).encode() + body)
@@ -122,6 +132,17 @@ class IPhone:
             "deviceID": "AA:BB:CC:DD:EE:01", "macAddress": "AA:BB:CC:DD:EE:01", "model": "iPhone14,5",
             "name": self.name, "osName": "iPhone OS", "osVersion": "18.1", "isScreenMirroringSession": True})
         self.req("RECORD", self.url)
+        threading.Thread(target=self._feedback, daemon=True).start()
+
+    def _feedback(self):
+        """«Sigo aquí», cada dos segundos, como un iPhone (si no, UxPlay lo da por perdido)."""
+        while self.alive:
+            time.sleep(2)
+            try:
+                if self.alive:
+                    self.req("POST", "/feedback")
+            except (OSError, AssertionError, ValueError):
+                return
 
     def video(self):
         cid = 123456789

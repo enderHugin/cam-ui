@@ -7153,7 +7153,10 @@ class AirPlayReceiver:
 
     def command(self, vport, aport, helptext=""):
         cmd = [uxplay_exe() or "uxplay", "-n", self.name, "-nh", "-p", str(AIRPLAY_PORT), "-avdec",
-               "-vs", "jpegenc quality=85 ! multipartmux boundary=camui ! "
+               # los colores, como los espera cualquiera que abra un JPEG (BT.601, de 0 a 255): cada UxPlay los
+               # deja a su manera, y desde el 1.73 el JPEG saldría en RGB
+               "-vs", "videoconvert ! video/x-raw,format=I420,colorimetry=1:4:7:1 ! "
+                      "jpegenc quality=85 ! multipartmux boundary=camui ! "
                       "tcpclientsink host=127.0.0.1 port={0} async=false".format(vport),
                "-as", "audioconvert ! audioresample ! audio/x-raw,format=S16LE,rate={0},channels=1 ! "
                       "tcpclientsink host=127.0.0.1 port={1} async=false".format(AIRPLAY_RATE, aport)]
@@ -8909,7 +8912,8 @@ def _jpeg_to_yuv(data, max_side=None):
         k = max_side / float(max(w, h))
         req = (max(2, int(w * k)), max(2, int(h * k)))
     try:
-        im.draft("YCbCr", req)
+        # (un JPEG guardado en RGB tal cual, que los hay, se estropea si se pide directamente en YCbCr)
+        im.draft("RGB" if im.info.get("adobe_transform") == 0 else "YCbCr", req)
     except Exception:
         pass
     if im.mode != "YCbCr":

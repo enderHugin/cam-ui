@@ -20,6 +20,7 @@ import sys
 import json
 import time
 import shutil
+import logging
 import socket
 import struct
 import hashlib
@@ -55,7 +56,7 @@ else:
         sys.exit(0)
     ZIP = os.path.join(BASE, "z.zip")
     with zipfile.ZipFile(ZIP, "w") as z:
-        z.writestr("uxplay/uxplay.exe", '#!/bin/sh\n[ "$1" = -h ] && exec {0} -h\n{0} "$@" <&- &\nP=$!\ntrap '
+        z.writestr("uxplay/uxplay.exe", '#!/bin/sh\nunset $(env | grep -o "^GST_[A-Z0-9_]*")\n[ "$1" = -h ] && exec {0} -h\n{0} "$@" </dev/null &\nP=$!\ntrap '
                                         '"kill -9 $P" TERM\ncat > /dev/null\nkill $P\nwait $P\n'.format(REAL))
     real_dl = camui.uxplay_download
 
@@ -104,6 +105,8 @@ for fn in ("showerror", "showwarning", "showinfo"):
     setattr(camui.messagebox, fn, lambda t, m, *a, **k: SAID.append((t, m)))
 camui.messagebox.askyesno = lambda *a, **k: True
 
+camui.log.setLevel(20)
+camui.log.addHandler(logging.FileHandler(os.path.join(HOME, "todo.log"), encoding="utf-8"))
 root = tk.Tk()
 app = camui.CamApp(root)
 app._tray_asked = True
@@ -144,7 +147,10 @@ def look():
         return None, None
     im = Image.open(io.BytesIO(d)).convert("RGB")
     px = np.asarray(im)[-60:-20, -60:-20].reshape(-1, 3).mean(0)
-    return im.size, ("red", "green", "blue")[int(px.argmax())]
+    for name, want in (("red", (255, 0, 0)), ("green", (0, 128, 0)), ("blue", (0, 0, 255))):
+        if abs(px - want).max() < 14:               # el color de verdad, no uno parecido
+            return im.size, name
+    return im.size, tuple(int(v) for v in px)
 
 
 def uxplays():
@@ -250,6 +256,11 @@ try:
     sid = air._sid
     pump(lambda: False, 11)                               # quieta: más de lo que tarda en darse por caída
     assert air._sid == sid and time.time() - app.phonecam.latest(sid)[2] < 2.5
+    src = [x for x in app.hub.sources.values() if sid in str(x.spec)][0]
+    if src.size != (1620, 1216):
+        with open(os.path.join(HERE, "..", "_mal.jpg"), "wb") as f_:
+            f_.write(app.phonecam.latest(sid)[0])
+    assert src.size == (1620, 1216), (type(src).__name__, src.size, src.state, src.err)
     bg(phone.show, 1216, 1620, "blue", 10)
     assert pump(lambda: look() == ((1216, 1620), "blue"), 5), look()
     assert app.order == [lab]
@@ -309,7 +320,8 @@ try:
     if WIN:
         subprocess.run(["taskkill", "/f", "/pid", str(pid[0])], capture_output=True)
     else:
-        air._proc.terminate()
+        subprocess.run(["pkill", "-9", "-P", str(pid[0])])
+        os.kill(pid[0], 9)
     assert pump(lambda: uxplays() and uxplays() != pid, 20)
     pump(lambda: False, 3)
     pid = uxplays()
@@ -368,7 +380,7 @@ try:
     print("8) se recuerda encendido; al apagar se cierra limpio y no queda nada en marcha OK")
 except BaseException:
     try:
-        print(open(camui.LOGFILE, encoding="utf-8").read()[-6000:])
+        print(open(os.path.join(HOME, "todo.log"), encoding="utf-8").read()[-int(os.environ.get("LOGN", 6000)):])
     except OSError:
         pass
     raise

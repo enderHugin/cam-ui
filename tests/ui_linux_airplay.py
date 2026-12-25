@@ -115,7 +115,10 @@ def look():
         return None, None
     im = Image.open(io.BytesIO(d)).convert("RGB")
     px = np.asarray(im)[-60:-20, -60:-20].reshape(-1, 3).mean(0)
-    return im.size, ("red", "green", "blue")[int(px.argmax())]
+    for name, want in (("red", (255, 0, 0)), ("green", (0, 128, 0)), ("blue", (0, 0, 255))):
+        if abs(px - want).max() < 14:               # el color de verdad, no uno parecido
+            return im.size, name
+    return im.size, tuple(int(v) for v in px)
 
 
 def uxplays():

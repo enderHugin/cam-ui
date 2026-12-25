@@ -5,7 +5,7 @@
 name: Duplicar pantalla (Windows)
 on:
   push:
-    paths: ["windows/uxplay/**", ".github/workflows/uxplay-windows.yml"]
+    paths: ["windows/uxplay/**", ".github/workflows/uxplay-windows.yml", "tests/ui_windows_airplay.py", "tests/_iphone_falso.py"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -63,3 +63,28 @@ jobs:
           $o.Result; $e.Result
           "sale con $($p.ExitCode)"
           if ($o.Result -notmatch 'Initialized server') { throw 'no llega a ponerse en marcha' }
+  cam-ui:
+    needs: construir
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: uxplay-windows
+      - run: choco install ffmpeg -y --no-progress | Select-Object -Last 3
+      - run: pip install -q -r requirements.txt cryptography
+      - run: python -u tests/ui_windows_airplay.py
+        env:
+          PYTHONUTF8: "1"
+          UXPLAY_ZIP: uxplay-windows.zip
+          SHOTS: ${{ github.workspace }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ventana
+          path: ventana.png
+          if-no-files-found: ignore
