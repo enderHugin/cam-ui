@@ -1,5 +1,14 @@
 # Novedades de cam-ui
 
+## pack 80 — 2026.12.25
+- **La cámara del móvil, dentro de la app de Android (1.5).** «Compartir la cámara», junto a cada PC: sin navegador.
+  - **Sigue aunque cambies de app o apagues la pantalla del móvil.**
+  - A la vez que «Compartir la pantalla»: son dos casillas distintas en el mosaico.
+  - Delante o detrás («Cambiar de cámara»), y se gira sola según cómo sujetes el móvil.
+  - Con el sonido de su micrófono, en su propia pista (se puede quitar en la app).
+  - Si otra app necesita la cámara, se la deja; al soltarla, sigue sola. Si algo cierra la app, sigue al abrirla.
+  - Cada imagen lleva la hora a la que se tomó de verdad, así que va a la vez que las demás cámaras (pack 79).
+
 ## pack 79 — 2026.12.25
 - **La pantalla y la cámara de un móvil ya no van por detrás de las demás, sin sincronizar nada.** El móvil dice a
   qué hora toma cada imagen, y cam-ui hace que las otras cámaras lo esperen lo justo (de 0,2 a 0,5 s). Si la wifi

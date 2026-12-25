@@ -116,7 +116,7 @@ public class R {
       catch (java.io.IOException e) { System.out.println("no: " + e.getMessage()); }
     } else {
       Red.Pc p = pc(a[1]);
-      JSONObject r = Red.conexion(p, "Android · Pixel 9", a[0].equals("camara"));
+      JSONObject r = Red.conexion(p, "Android · Pixel 9", a[0].equals("camara") ? "cam" : a[0].equals("propia") ? "camera" : "screen");
       System.out.println("conexion " + r);
       if (r == null || a.length < 3) return;
       Envio e = new Envio(p.base(), r.getString("sid"), a[3].isEmpty() ? r.getString("fp") : a[3], p.ca);
@@ -309,6 +309,22 @@ try:
     assert "no: Ese PC está grabando" in o and app._sync_dlg is None, o
     print("3c) la app dice la hora de cada imagen; «Sincronizar» en ella abre la ventana en el PC y le da la "
           "claqueta; si está grabando, lo dice OK")
+
+    # 3d) (pack 80) la cámara desde la propia app: otra casilla, con el nombre del móvil, a la vez que su pantalla
+    cam = "📱 Android · Pixel 9"
+    cids = []
+    for _k in range(2):
+        o = J("propia", PC, JPG, "").end()
+        assert "bien 20" in o, o
+        cids.append(json.loads(re.search(r"^conexion (.*)$", o, re.M).group(1))["sid"])
+        assert pump(lambda: cam in app.order and lab in app.order, 20), app.order
+    assert cids[0] == cids[1] not in sids and not hub.is_screen(cids[0]), (cids, sids)
+    with hub._lk:
+        hub._sessions[cids[0]]["ts"] = old
+    hub.drop_stale()
+    assert hub.latest(cids[0]) is not None       # (con el móvil apagado un rato, tampoco se olvida)
+    app.order.remove(cam)
+    print("3d) la cámara desde la app sale como «{0}», aparte de su pantalla OK".format(cam))
 
     # 8) (la app entra con lo que lleva el enlace: la huella y el secreto; se queda con la CA)
     json.dump({"host": "127.0.0.1", "puerto": hub.port}, open(os.path.join(HOME, "pc2.json"), "w"))

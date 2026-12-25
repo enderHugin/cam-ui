@@ -6878,6 +6878,10 @@ class PhoneCamHub:
         if not (old and self.latest(old) is not None and self.in_use(old)):   # (la suya sigue puesta: vale)
             with self._lk:
                 self._sessions.pop(old, None)       # (es del mismo móvil: así la nueva se llama igual)
+                if kind == "camera":                # (y lo que quedó de abrir su página y no usarla)
+                    for k in [k for k, v in self._sessions.items() if v["name"] == name and v.get("ip") in (ip, None)
+                              and not v["announced"] and v["jpeg"] is None]:
+                        del self._sessions[k]
             old = self.new_session(name if kind == "camera" else "Pantalla de " + name, ip=ip)
             with self._lk:
                 self._sessions[old]["app"] = True
