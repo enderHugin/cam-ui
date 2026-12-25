@@ -279,6 +279,7 @@ if (/Linux|X11/.test(navigator.userAgent) && !/Android|CrOS/.test(navigator.user
         <small class="os-linux" data-en="Free, no ads. Double-click the downloaded file; if it asks whether you trust it, launch it anyway. It asks for your password once. Made for Debian 12; also Ubuntu, Mint…">Gratis y sin anuncios. Haz doble clic en el archivo descargado; si pregunta si te fías de él, lánzalo de todos modos. Pide tu contraseña una vez. Hecho para Debian 12; también Ubuntu, Mint…</small>
         <small class="alt os-linux"><a href="#linux" data-en="More ways to install it">Más formas de instalarlo</a> · <a href="dl/cam-ui-instalar.cmd" download data-en="Download for Windows">Descargar para Windows</a></small>
         <small class="alt os-win"><a href="#linux" data-goatcounter-click="linux" data-goatcounter-title="Linux" data-en="On Linux (Debian, Ubuntu, Mint…)">En Linux (Debian, Ubuntu, Mint…)</a> · <a href="dl/camui.py" download data-goatcounter-click="descarga-camui-py" data-goatcounter-title="Descargar camui.py" data-en="Only the program file (camui.py)">Solo el archivo del programa (camui.py)</a></small>
+        <small class="alt" id="ver" hidden></small>
       </div>
     </div>
 
@@ -492,6 +493,13 @@ python camui.py</code>
 </footer>
 
 <script>
+/* la versión publicada ahora */
+fetch("dl/update.json", {cache: "no-store"}).then(function (r) { return r.json(); }).then(function (j) {
+  var e = document.getElementById("ver");
+  e.textContent = "cam-ui pack " + j.pack + " · " + j.version;
+  e.hidden = false;
+}).catch(function () {});
+
 (function () {
   "use strict";
 

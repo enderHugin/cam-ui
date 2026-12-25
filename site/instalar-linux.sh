@@ -50,4 +50,10 @@ if command -v curl >/dev/null 2>&1; then
 else
   wget -q -O "$T/instalar.sh" "$BASE/dl/cam-ui-instalar.sh"
 fi
+# qué versión se va a instalar
+"$PY" - "$BASE" <<'PYV' 2>/dev/null || true
+import json, sys, urllib.request
+j = json.load(urllib.request.urlopen(sys.argv[1] + "/dl/update.json", timeout=10))
+print("  cam-ui pack {0} ({1})".format(j["pack"], j["version"]))
+PYV
 CAMUI_PYTHON="$PY" CAMUI_BASE_URL="$BASE" bash "$T/instalar.sh"

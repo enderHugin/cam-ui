@@ -4917,6 +4917,7 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
     <div id="mscrwrap" style="display:none"><button class="mscreen">&#128241; Compartir la
       pantalla de este m&oacute;vil</button></div>
     <div><button class="view">&#128250; Ver lo que sale del PC</button></div>
+    <div id="camuiver" style="font-size:12px;opacity:.6">cam-ui &middot; pack __APP_PACK__</div>
   </div>
   <div id="bar">
     <button id="flip">&#128260; Cambiar c&aacute;mara</button>
@@ -5510,6 +5511,7 @@ document.addEventListener("visibilitychange", function () {
 """
 _PHONECAM_HTML = _PHONECAM_HTML.replace("__PHONE_APP_URL__", PHONE_APP_URL).replace(
     "__PHONE_APP_ID__", PHONE_APP_ID).replace("__PHONE_APP_VERSION__", str(PHONE_APP_VERSION)).replace(
+    "__APP_PACK__", str(APP_PACK)).replace(
     "__PHONECAM_INFLIGHT__", str(PHONECAM_INFLIGHT)).replace(
     "__PHONECAM_SLOW_FPS__", str(PHONECAM_SLOW_FPS)).replace(
     "__PHONECAM_LOW_FPS__", str(PHONECAM_AUTO_LOW_FPS)).replace(
@@ -6122,6 +6124,22 @@ poll();
 </script>
 </body></html>
 """
+
+
+def _with_version(html, where="top"):
+    """(pack 78) La página, diciendo qué versión de cam-ui la sirve: en una esquina, unos segundos al abrirla."""
+    tag = ('<body>\n<div id="camuiver" style="position:fixed;left:10px;{1}:calc(6px + env(safe-area-inset-{1}));'
+           'z-index:8;font:12px system-ui,sans-serif;color:#fff;opacity:.6;pointer-events:none;'
+           'text-shadow:0 0 3px #000;transition:opacity 1s">cam-ui &middot; pack {0}</div>\n<script>'
+           'setTimeout(function () {{ var e = document.getElementById("camuiver"); e.style.opacity = 0;'
+           ' setTimeout(function () {{ e.style.display = "none"; }}, 1200); }}, 7000);</script>').format(APP_PACK, where)
+    if isinstance(html, bytes):
+        return html.replace(b"<body>", tag.encode("utf-8"), 1)
+    return html.replace("<body>", tag, 1)
+
+
+_VIEWER_HTML, _PHONECAM_ADD_HTML, _SYNC_HTML = (
+    _with_version(_VIEWER_HTML), _with_version(_PHONECAM_ADD_HTML, "bottom"), _with_version(_SYNC_HTML))
 
 
 def sync_page(token, pcname=None):
@@ -12658,7 +12676,7 @@ class CamApp:
         self._arm_watchdog(force=True)
         log.info("init: inicio")
         root.report_callback_exception = self._cb_exception
-        root.title(("CamWin32" if os.name == "nt" else "cam-ui") + " · cámaras / multivista")
+        root.title("{0} · pack {1} · cámaras / multivista".format("CamWin32" if os.name == "nt" else "cam-ui", APP_PACK))
         if os.name != "nt":                   # (Linux) el icono de la ventana y de la barra de tareas
             try:
                 from PIL import ImageTk
@@ -13279,6 +13297,10 @@ class CamApp:
         try:
             icon = pystray.Icon("camwin32", make_tray_image(False), "CamWin32" if os.name == "nt"
                                 else "cam-ui", menu)
+            try:
+                icon.title += " · pack {0}".format(APP_PACK)
+            except Exception:
+                pass
             if bare:
                 # pystray (0.19) en X11 no pide a X que le avise de los clics: sin esto, pulsar el
                 # icono no hacía nada
@@ -13946,6 +13968,10 @@ class CamApp:
         self.lbl_ip_bar = ttk.Label(sbar, text="", style="Bar.TLabel", anchor="e", cursor="hand2")
         self.lbl_ip_bar.pack(side="right", ipady=3, padx=(0, 8))
         self.lbl_ip_bar.bind("<Button-1>", self._open_ip_url)
+        lbl_ver = ttk.Label(sbar, text="pack {0}".format(APP_PACK), style="Bar.TLabel", foreground=MUTED,
+                            cursor="hand2")          # (pack 78) la versión, siempre a la vista
+        lbl_ver.pack(side="right", ipady=3, padx=(0, 10))
+        lbl_ver.bind("<Button-1>", lambda e: self.show_about())
         self.status = ttk.Label(sbar, text="Listo.", style="Bar.TLabel", anchor="w")
         self.status.pack(fill="x", side="left", expand=True, ipady=3)
 
@@ -20111,6 +20137,7 @@ def _add_common(sp):
 def _build_parser():
     p = argparse.ArgumentParser(prog="camui.py",
                                 description="CamWin32 - cámaras / multivista (GUI + consola)")
+    p.add_argument("--version", action="version", version="cam-ui pack {0} ({1})".format(APP_PACK, APP_VERSION))
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("gui", help="Abrir la interfaz gráfica (por defecto)").set_defaults(func=None)
     sub.add_parser("list", help="Listar cámaras y audios").set_defaults(func=cli_list)

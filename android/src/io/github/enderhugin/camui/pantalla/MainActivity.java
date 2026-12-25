@@ -53,9 +53,12 @@ public class MainActivity extends Activity {
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
         l.setPadding(18 * dp, 24 * dp, 18 * dp, 24 * dp);
+        TextView esta = letras("cam-ui pantalla · versión " + Actualizar.nombreDeEsta(this), 14, GRIS);
+        esta.setGravity(Gravity.CENTER);
+        l.addView(esta, sitio(-1, 0));
         texto = letras("", 17, CLARO);
         texto.setGravity(Gravity.CENTER);
-        l.addView(texto, sitio(-1, 0));
+        l.addView(texto, sitio(-1, 10));
         boton = new Button(this);
         LinearLayout.LayoutParams lb = sitio(-2, 14);
         lb.gravity = Gravity.CENTER_HORIZONTAL;
@@ -95,7 +98,6 @@ public class MainActivity extends Activity {
         a.setChecked(Actualizar.sola(this));
         a.setOnCheckedChangeListener((v, si) -> { pr.edit().putBoolean("sola", si).apply(); Actualizar.programar(this); });
         l.addView(a, sitio(-1, 12));
-        l.addView(letras("Versión " + Actualizar.nombreDeEsta(this), 13, GRIS), sitio(-1, 16));
         Actualizar.programar(this);
         ScrollView s = new ScrollView(this);
         s.addView(l);
@@ -151,7 +153,7 @@ public class MainActivity extends Activity {
         StringBuilder f = new StringBuilder().append(activo).append(lista.buscando());
         int app = 0;
         for (Red.Pc p : pcs) {
-            f.append('|').append(p.id).append(p.nombre).append(p.conocido()).append(lista.encendido(p)).append(p.host);
+            f.append('|').append(p.id).append(p.nombre).append(p.conocido()).append(lista.encendido(p)).append(p.host).append(p.pack);
             if (lista.encendido(p)) app = Math.max(app, p.app);
         }
         try { app = Math.max(app, Integer.parseInt(enlace.getQueryParameter("v"))); } catch (Exception e) { }
@@ -182,7 +184,7 @@ public class MainActivity extends Activity {
         fondo.setCornerRadius(12 * dp);
         c.setBackground(fondo);
         c.addView(letras(p.nombre, 18, CLARO));
-        c.addView(letras(si ? "● Encendido" + (p.conocido() ? "" : " · " + p.host)
+        c.addView(letras(si ? "● Encendido · pack " + p.pack + (p.conocido() ? "" : " · " + p.host)
             : lista.buscando() ? "○ Buscando…" : "○ No responde (cerrado, apagado o en otra red)", 14, si ? VERDE : GRIS), sitio(-1, 2));
         LinearLayout uno = new LinearLayout(this);
         if (!p.conocido()) {

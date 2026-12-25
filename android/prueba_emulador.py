@@ -274,8 +274,9 @@ try:
     print("5) «Detener» deja de compartir OK")
 
     me = lan.app()["name"]
-    ok = lambda: (lambda t: me in t and "● Encendido" in t and "Compartir la pantalla" in t)(texts())
+    ok = lambda: (lambda t: me in t and "● Encendido · pack {0}".format(camui.APP_PACK) in t and "Compartir la pantalla" in t)(texts())
     assert until(ok, 30), texts()
+    assert any(re.match(r"cam-ui pantalla · versión \d", t) for t in texts()), texts()
     shot("6_lista")
     sid6 = from_list("6")
     assert hub.session_name(sid6).startswith("Pantalla de Android"), hub.session_name(sid6)
