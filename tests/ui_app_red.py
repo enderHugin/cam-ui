@@ -306,3 +306,5 @@ finally:
     root.destroy()
     shutil.rmtree(HOME, ignore_errors=True)
 print("TODO OK ui_app_red")
+sys.stdout.flush()
+os._exit(0)                                 # (en Windows, el icono de la bandeja sigue ahí: aquí da igual)
