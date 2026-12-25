@@ -8,6 +8,7 @@ Java. La app entera se prueba en emuladores, en GitHub (android/prueba_emulador.
 2) «Conectar»: el mismo código en los dos lados; al pulsar «Permitir», el móvil queda en la lista de Ajustes;
 3) con eso pide su conexión y manda la pantalla, que aparece sola en el mosaico; si vuelve a pedirla, es la
    misma casilla; si se quitó, otra con el mismo nombre; y para la cámara, la página ya autorizada;
+   3c) «Sincronizar» en la app abre la ventana en el PC y le da la página de la claqueta, sin QR;
    3b) un móvil apagado diez minutos sigue teniendo su conexión al volver (si su casilla sigue puesta);
 4) cam-ui se cierra y se abre con otro certificado (otra IP): se sigue fiando, sin emparejar de nuevo; de otro
    cam-ui en la misma dirección, no;
@@ -29,6 +30,8 @@ import faulthandler
 import hashlib
 import subprocess
 import urllib.request
+
+import numpy as np
 
 from PIL import Image
 import tkinter as tk
@@ -108,6 +111,9 @@ public class R {
       Red.Pc p = pc(a[1]);
       Red.saludar(p, a.length > 2 ? a[2] : null, 4000);
       System.out.println("hola " + p.nombre + " " + p.id + " " + p.ca.length());
+    } else if (a[0].equals("sincro")) {
+      try { System.out.println("sincro " + Red.conexion(pc(a[1]), "Android · Pixel 9", "sync")); }
+      catch (java.io.IOException e) { System.out.println("no: " + e.getMessage()); }
     } else {
       Red.Pc p = pc(a[1]);
       JSONObject r = Red.conexion(p, "Android · Pixel 9", a[0].equals("camara"));
@@ -115,7 +121,7 @@ public class R {
       if (r == null || a.length < 3) return;
       Envio e = new Envio(p.base(), r.getString("sid"), a[3].isEmpty() ? r.getString("fp") : a[3], p.ca);
       byte[] j = Files.readAllBytes(Paths.get(a[2])); long n = System.currentTimeMillis() / 20; int ok = 0;
-      for (int i = 0; i < 20; i++) { if (e.fotograma(j, n + i, "enc=1;app=1") == 200) ok++; Thread.sleep(50); }
+      for (int i = 0; i < 20; i++) { long t = 7000000 + System.nanoTime() / 1000000; if (e.fotograma(j, n + i, "enc=1;app=1", t - 40, t) == 200) ok++; Thread.sleep(50); }
       System.out.println("bien " + ok);
     } } }''')
 subprocess.run(["javac", "-encoding", "UTF-8", "-cp", JAR, "-d", HOME] + [os.path.join(SRC, x + ".java") for x in
@@ -276,6 +282,33 @@ try:
     hub.drop_stale()
     assert hub.latest(sids[2]) is None
     print("3b) apagado diez minutos, su conexión sigue valiendo al volver; si se quitó la casilla, no OK")
+
+    # 3c) la app dice la hora de cada imagen; y «Sincronizar» en ella abre la ventana aquí, sin QR
+    sid = sids[2]
+    assert "bien 20" in J("pantalla", PC, JPG, "").end()
+    assert pump(lambda: lab in app.order, 20), app.order
+    src = lambda: next((x for x in app.hub.sources.values() if x.label == lab), None)
+    assert pump(lambda: src() is not None and app.previewing and not app.busy, 30)
+    j = J("pantalla", PC, JPG, "")
+    assert pump(lambda: src() is not None and src().clocked and len(src().transit) > 3, 20)
+    assert "bien 20" in j.end(), j.text()
+    assert 0.03 < np.median(list(src().transit)) < 0.4, list(src().transit)
+    assert app._sync_dlg is None
+    o = J("sincro", PC).end()
+    r = json.loads(re.search(r"^sincro (.*)$", o, re.M).group(1))
+    assert r["ok"] and r["fp"] == hub.cert_fp and app._sync_dlg is not None and app._sync_dlg.alive, o
+    page = urllib.request.urlopen("https://127.0.0.1:{0}{1}".format(hub.port, r["path"]), context=ctx).read().decode()
+    assert hub.sync.token in r["path"] and 'TOKEN = "{0}"'.format(hub.sync.token) in page and "camui-app:volver" in page
+    r2 = json.loads(re.search(r"^sincro (.*)$", J("sincro", PC).end(), re.M).group(1))
+    assert r2["path"] == r["path"]               # ya estaba abierta: la misma
+    app._sync_dlg.close()
+    assert app._sync_dlg is None and hub.sync.token is None
+    app.recording = True
+    o = J("sincro", PC).end()
+    app.recording = False
+    assert "no: Ese PC está grabando" in o and app._sync_dlg is None, o
+    print("3c) la app dice la hora de cada imagen; «Sincronizar» en ella abre la ventana en el PC y le da la "
+          "claqueta; si está grabando, lo dice OK")
 
     # 8) (la app entra con lo que lleva el enlace: la huella y el secreto; se queda con la CA)
     json.dump({"host": "127.0.0.1", "puerto": hub.port}, open(os.path.join(HOME, "pc2.json"), "w"))

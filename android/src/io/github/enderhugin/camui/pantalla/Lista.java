@@ -114,10 +114,14 @@ final class Lista {
         buscar(true);
         new Thread(() -> {
             try {
-                java.util.concurrent.ExecutorService e = java.util.concurrent.Executors.newFixedThreadPool(48);
-                LinkedHashSet<String> l = sitios();
-                l.addAll(Red.vecinos());
-                for (final String h : l) e.execute(() -> anotar(Red.mirar(h, Red.MOVILES, 1200)));
+                java.util.concurrent.ExecutorService e = java.util.concurrent.Executors.newFixedThreadPool(32);
+                // primero, donde es más probable y con calma; luego los demás, que son muchos a la vez
+                LinkedHashSet<String> l = sitios(), otros = Red.vecinos();
+                otros.removeAll(l);
+                ArrayList<java.util.concurrent.Future<?>> ya = new ArrayList<>();
+                for (final String h : l) ya.add(e.submit(() -> anotar(Red.mirar(h, Red.MOVILES, 4000))));
+                for (java.util.concurrent.Future<?> f : ya) f.get(9, java.util.concurrent.TimeUnit.SECONDS);
+                for (final String h : otros) e.execute(() -> anotar(Red.mirar(h, Red.MOVILES, 1200)));
                 e.shutdown();
                 e.awaitTermination(25, java.util.concurrent.TimeUnit.SECONDS);
                 e.shutdownNow();

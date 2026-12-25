@@ -252,12 +252,14 @@ public class PantallaService extends Service {
         empujar(t);
         if (enviando.get() >= A_LA_VEZ || t - tFallo < 1000) return;
         byte[] jpg = null;
-        long enc = 0;
+        long enc = 0, tomada = t;
         int w = 0, h = 0;
         synchronized (this) {
             Image im = lector == null ? null : lector.acquireLatestImage();
             if (im != null) {
                 h = im.getHeight();
+                long hace = (System.nanoTime() - im.getTimestamp()) / 1000000; // cuándo salió en la pantalla
+                if (hace > 0 && hace < 500) tomada = t - hace;
                 Image.Plane pl = im.getPlanes()[0];
                 Bitmap b = Bitmap.createBitmap(pl.getRowStride() / pl.getPixelStride(), h, Bitmap.Config.ARGB_8888);
                 b.copyPixelsFromBuffer(pl.getBuffer());
@@ -292,11 +294,12 @@ public class PantallaService extends Service {
         final long n = ++seq;
         final String st = "enc=" + enc + ";post=" + msEnvio + ";w=" + w + ";h=" + h + ";n=" + A_LA_VEZ + ";scr=1;app=1";
         final Envio e = envio;
+        final long toma = tomada;
         enviando.incrementAndGet();
         envios.execute(() -> {
             long t1 = SystemClock.elapsedRealtime();
             try {
-                int c = e.fotograma(d, n, st);
+                int c = e.fotograma(d, n, st, toma, SystemClock.elapsedRealtime());
                 if (c == 200) {
                     tBueno = SystemClock.elapsedRealtime();
                     msEnvio = (int) (0.8 * msEnvio + 0.2 * (tBueno - t1));

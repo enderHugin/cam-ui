@@ -444,6 +444,50 @@ try:
     assert hub.app_answer(hub.app_q.popleft(), True)
     assert until(ok, 30), texts()
     from_list("8c")
+
+    # (app 1.4) «Sincronizar»: la claqueta dentro de la app, mientras se comparte la pantalla (sale en ella)
+    def pc():                                    # (lo que hace CamApp en el PC)
+        while True:
+            while hub.sync_q:
+                w = hub.sync_q.popleft()
+                hub.sync.open()
+                hub.sync.set("esperando")
+                w["done"].set()
+            time.sleep(0.1)
+    threading.Thread(target=pc, daemon=True).start()
+    vol = lambda: int((re.search(r"volume is (\d+)", adb("shell", "cmd", "media_session", "volume", "--stream", "3", "--get")) or
+                       re.search(r"(\d+)", "0")).group(1))
+    adb("shell", "cmd", "media_session", "volume", "--stream", "3", "--set", "2")
+    v0 = vol()
+    assert tap("Sincronizar"), texts()
+    assert until(lambda: hub.sync.seen_t > time.time() - 2, 40), ("la claqueta no pregunta al PC", texts())
+    time.sleep(2)
+    shot("8d_claqueta")
+    v1 = vol()
+    assert tap("Empezar"), texts()
+    assert until(lambda: any(e[0] == "go" for e in hub.sync.take()), 20), "«Empezar» no llega al PC"
+    run = hub.sync.set("grabando", new_run=True)
+    assert until(lambda: any(e[0] == "started" for e in hub.sync.take()), 20), "no empieza a parpadear"
+    k8 = max((k for k in hub._sessions if hub._sessions[k]["ts"]), key=lambda k: hub._sessions[k]["ts"])
+    lights = []
+    t = time.time() + 6
+    while time.time() < t:                       # y ese parpadeo se ve en la pantalla que se comparte
+        im = Image.open(io.BytesIO(hub.latest(k8)[0])).convert("L")
+        lights.append(float(np.asarray(im).mean()))
+        time.sleep(0.03)
+    assert min(lights) < 60 and max(lights) > 190, (min(lights), max(lights))
+    assert "clk" in hub._sessions[k8] and hub._sessions[k8]["cap"], "la app no dice la hora de las imágenes"
+    hub.sync.set("hecho", "Hecho.")
+    time.sleep(3)
+    shot("8d_hecho")
+    assert tap("Volver"), texts()
+    assert until(lambda: "Los cam-ui de tu red" in texts(), 20), texts()
+    time.sleep(1)
+    print("   volumen: {0}, en la claqueta {1}, después {2}".format(v0, v1, vol()))
+    assert v1 > v0 == vol() or v0 == v1 == 0
+    hub.sync.close()
+    print("8d) «Sincronizar» en la app: la claqueta parpadea (de {0:.0f} a {1:.0f}), se ve en la pantalla que se "
+          "comparte, y «Volver» OK".format(min(lights), max(lights)))
     stop_share()
     print("8b) si no sale solo: «Refrescar» y «Añadir a mano» lo encuentran OK")
     print("8) olvidado en el PC: «Conectar», el mismo código en los dos ({0}), y ya comparte OK".format(code))

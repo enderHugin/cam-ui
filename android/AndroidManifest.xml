@@ -33,6 +33,8 @@
                 <data android:scheme="camui" android:host="pantalla" />
             </intent-filter>
         </activity>
+        <activity android:name=".Claqueta" android:exported="false"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density" />
         <service android:name=".PantallaService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
         <service android:name=".Actualizar" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />

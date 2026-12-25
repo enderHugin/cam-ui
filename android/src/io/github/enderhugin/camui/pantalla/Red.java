@@ -207,9 +207,12 @@ public final class Red {
 
     /** Pide a un cam-ui ya emparejado una conexión: {"sid", "fp"} para la pantalla, {"path"} para la
      *  página de la cámara. null: ya no se acuerda de este móvil. */
-    public static JSONObject conexion(Pc p, String movil, boolean camara) throws Exception {
+    public static JSONObject conexion(Pc p, String movil, boolean camara) throws Exception { return conexion(p, movil, camara ? "cam" : "screen"); }
+
+    /** para: "screen", "cam", o "sync" (hacer de claqueta: el PC abre «Sincronizar»; {"path", "fp"}). */
+    public static JSONObject conexion(Pc p, String movil, String para) throws Exception {
         JSONObject r = pedir(p.base(), "/app/session", new JSONObject().put("key", p.clave).put("label", movil)
-            .put("kind", camara ? "cam" : "screen"), 4000, null, p.ca, null);
+            .put("kind", para), "sync".equals(para) ? 10000 : 4000, null, p.ca, null);
         if (r.optBoolean("ok")) return r;
         if ("desconocido".equals(r.optString("error"))) return null;
         throw new IOException(r.optString("error", "cam-ui ha dicho que no"));

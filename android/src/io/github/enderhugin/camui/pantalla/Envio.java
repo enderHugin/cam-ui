@@ -32,8 +32,13 @@ public final class Envio {
     public boolean esLocal() throws IOException { return Confianza.local(InetAddress.getByName(new URL(base).getHost())); }
 
     /** Código HTTP (200: bien; 404: cam-ui ya no conoce esta conexión). */
-    public int fotograma(byte[] jpg, long seq, String stats) throws IOException {
-        return post("/cam/ingest/", jpg, jpg.length, "X-Camui-Seq", Long.toString(seq), "X-Camui-Stats", stats);
+    public int fotograma(byte[] jpg, long seq, String stats) throws IOException { return fotograma(jpg, seq, stats, 0, 0); }
+
+    /** tomada, ahora: cuándo se tomó la imagen y qué hora es, en ms del reloj de este móvil (el que sea,
+     *  mientras sea el mismo): con eso cam-ui sabe lo que tarda en llegar, y las demás cámaras la esperan. */
+    public int fotograma(byte[] jpg, long seq, String stats, long tomada, long ahora) throws IOException {
+        return tomada <= 0 ? post("/cam/ingest/", jpg, jpg.length, "X-Camui-Seq", Long.toString(seq), "X-Camui-Stats", stats)
+            : post("/cam/ingest/", jpg, jpg.length, "X-Camui-Seq", Long.toString(seq), "X-Camui-Stats", stats, "X-Camui-Hora", tomada + " " + ahora);
     }
 
     /** PCM de 16 bits, mono. primera: número de su primera muestra desde que empezó el sonido. */

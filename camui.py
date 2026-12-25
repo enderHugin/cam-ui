@@ -117,7 +117,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.25"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 78                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 79                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -4639,7 +4639,7 @@ PHONECAM_JPEG_QUALITY = 0.82
 # en iPhone/iPad, Larix Screencaster hacia una emisión que cam-ui deja esperando (ver _is_listen_spec).
 PHONE_APP_URL = "https://enderhugin.github.io/cam-ui/cam-ui-pantalla.apk"
 PHONE_APP_ID = "io.github.enderhugin.camui.pantalla"
-PHONE_APP_VERSION = 4                      # el versionCode publicado (android/VERSION)
+PHONE_APP_VERSION = 5                      # el versionCode publicado (android/VERSION)
 PHONECAM_JPEG_MAX = 6 * 1024 * 1024    # tope de tamaño por fotograma recibido, contra abusos
 PHONECAM_STALE_SECONDS = 8             # sin fotogramas nuevos este tiempo: la cámara se da por caída
 PHONECAM_STATS_SECONDS = 5.0           # cada cuánto se anota en camui.log cómo llega cada móvil
@@ -5874,6 +5874,8 @@ button:active{background:#3a3f48}
 #ui.quiet #devs .h.ok{color:#1f6f43}
 #ui.quiet #devs .c{color:#333}
 #ui.quiet #devs .t{background:#222}
+#back{display:none;background:none;border:0;color:#888;font-size:17px;padding:12px 24px}
+#ui.quiet #back{visibility:hidden}
 </style></head><body>
 <div id="flash"></div>
 <div id="ui">
@@ -5883,8 +5885,13 @@ button:active{background:#3a3f48}
   <div id="devs"></div>
   <button id="go">Empezar</button>
   <button id="stop">Terminar</button>
+  <button id="back">Volver</button>
 </div>
 <script>
+if (/[?&]app=1/.test(location.search)) {        // dentro de la app de Android (ver Claqueta.java)
+  document.getElementById("back").style.display = "block";
+  document.getElementById("back").onclick = function () { location.href = "camui-app:volver"; };
+}
 var TOKEN = "__SYNC_TOKEN__";
 var CODE = "__SYNC_CODE__";
 var BIT = __SYNC_BIT__;
@@ -6455,6 +6462,7 @@ class PhoneCamHub:
         self._new_cam_q = new_cam_q
         self._pair_q = pair_q
         self.app_q = deque()            # móviles con la app que piden permiso (ver app_pair)
+        self.sync_q = deque()           # ... y los que quieren hacer de claqueta (ver app_sync)
         self._app_pair = None           # el que lo está pidiendo ahora (uno a la vez)
         self._app_no = {}               # ip -> hasta cuándo no se la atiende (se le dijo que no)
         self.pc_id, self.ca_hex = "", ""    # quién es este cam-ui, para siempre (ver app_info)
@@ -6862,6 +6870,8 @@ class PhoneCamHub:
         if kind == "cam":
             return {"ok": True, "path": "/cam?t={0}&sid={1}&dev={2}".format(
                 self.token, self.new_session(name), key)}
+        if kind == "sync":
+            return self.app_sync(name)
         old = info.get("screen_sid")
         if not (old and self.latest(old) is not None and self.in_use(old)):   # (la suya sigue puesta: vale)
             with self._lk:
@@ -6873,6 +6883,17 @@ class PhoneCamHub:
                     devices[key]["screen_sid"] = old
                     _phonecam_save_devices(devices)
         return {"ok": True, "sid": old, "fp": self.cert_fp}
+
+    def app_sync(self, name):
+        """(pack 79) «Sincronizar» tocado en la app: abre la ventana de «Sincronizar» en este PC (lo hace
+        CamApp, en su hilo: ver _sync_from_app) y le da a la app la página de la claqueta. Sin QR."""
+        w = {"name": name, "done": threading.Event(), "why": "", "t": time.time()}
+        self.sync_q.append(w)
+        w["done"].wait(8.0)
+        token = self.sync.token
+        if not w["done"].is_set() or w["why"] or not token:
+            return {"ok": False, "error": w["why"] or "Ese PC está ocupado ahora mismo. Prueba otra vez."}
+        return {"ok": True, "path": "/sync?t={0}&app=1".format(token), "fp": self.cert_fp}
 
     # ---- dispositivos ya emparejados antes (ver el comentario junto a PHONECAM_DEVICES_FILE) --
     # a diferencia de self._sessions (en memoria, se olvida al apagar «Cámara del móvil»), esto
@@ -7569,7 +7590,8 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
             elif what == "session":
                 out = hub.app_session(get("key"), label, ip, get("kind")) or {"ok": False, "error": "desconocido"}
                 log.info("app de Android: %s (%s) %s", ip, label,
-                         "entra" if out["ok"] else "ya no está en la lista: tiene que pedir permiso")
+                         "entra" if out["ok"] else "ya no está en la lista: tiene que pedir permiso"
+                         if out["error"] == "desconocido" else out["error"])
             else:
                 self._send(404, b"", "text/plain")
                 return
@@ -11894,9 +11916,10 @@ class SyncDialog:
         lbl_url.pack(pady=(4, 0))
         lbl_url.bind("<Button-1>", lambda e: webbrowser.open(url))
         ttk.Label(frm, justify="left", wraplength=330, text=(
-            "1. Abre este código con un móvil (cualquiera: no hace falta que sea una de las "
-            "cámaras). Sube su volumen y quita el modo silencio.\n\n"
-            "   ¿Compartes la pantalla de un móvil? Abre el código en ese mismo: así se ve el "
+            "1. Con la app de Android: toca «Sincronizar» en ella, y ya está. Sin la app: abre este "
+            "código con un móvil (cualquiera: no hace falta que sea una de las cámaras), sube su "
+            "volumen y quita el modo silencio.\n\n"
+            "   ¿Compartes la pantalla de un móvil? Hazlo con ese mismo: así se ve el "
             "parpadeo en su pantalla y se mide con más precisión.\n\n"
             "2. Toca «Empezar» en el móvil (o aquí, cuando ya esté abierto).\n\n"
             "3. Cuando empiece a parpadear y pitar (como un código de barras, unas diez veces por "
@@ -19216,6 +19239,25 @@ class CamApp:
         self._sync_result = ""
         self._sync_ui(force=True)
 
+    def _sync_from_app(self, w):
+        """Un móvil con la app ha tocado «Sincronizar» (PhoneCamHub.app_sync): se abre aquí la ventana, si
+        no lo estaba ya."""
+        try:
+            if time.time() - w["t"] > 8.0:
+                return                                   # ya no espera
+            if self.recording:
+                w["why"] = "Ese PC está grabando: para la grabación y vuelve a tocar «Sincronizar»."
+            elif not self.order:
+                w["why"] = "Ese PC no tiene ninguna cámara en el mosaico."
+            else:
+                log.info("sincronizar: lo pide la app de «%s»", w["name"])
+                self.sync_open()
+        except Exception as e:
+            log.error("sincronizar desde la app:\n%s", traceback.format_exc())
+            w["why"] = "Ese PC no ha podido abrir «Sincronizar»: {0}".format(e)
+        finally:
+            w["done"].set()
+
     def _sync_closed(self):
         """Se cerró la ventana: se cancela una prueba en curso y la página del móvil se apaga."""
         self._sync_dlg = None
@@ -19864,6 +19906,8 @@ class CamApp:
                     self._phone_screen_listen(req)
             while self.phonecam.app_q:
                 self._app_pair_dialog(self.phonecam.app_q.popleft())
+            while self.phonecam.sync_q:
+                self._sync_from_app(self.phonecam.sync_q.popleft())
             while self._phonecam_pair_q:
                 self._phonecam_show_pair_qr(self._phonecam_pair_q.popleft())
             while self._phonecam_remote_q:

@@ -204,10 +204,9 @@ public class MainActivity extends Activity {
             c.addView(uno, sitio(-1, 6));
             return c;
         }
-        if (si && !activo) {
-            uno.addView(accion("Compartir la pantalla", v -> compartir(p)));
-            c.addView(uno, sitio(-1, 6));
-        }
+        if (si && !activo) uno.addView(accion("Compartir la pantalla", v -> compartir(p)));
+        if (si && p.pack >= 79) uno.addView(accion("Sincronizar", v -> sincronizar(p)));
+        if (uno.getChildCount() > 0) c.addView(uno, sitio(-1, 6));
         LinearLayout dos = new LinearLayout(this);
         if (si) {
             dos.addView(accion("Cámara", v -> camara(p)), new LinearLayout.LayoutParams(0, -2, 1));
@@ -315,6 +314,21 @@ public class MainActivity extends Activity {
                 .appendQueryParameter("s", r.getString("sid")).appendQueryParameter("f", r.getString("fp")).appendQueryParameter("c", p.ca)
                 .appendQueryParameter("n", p.nombre).appendQueryParameter("q", "auto").build();
             runOnUiThread(() -> { enlace = u; deLista = true; PantallaService.aviso = ""; empezar(); });
+        });
+    }
+
+    /** Este móvil hace de claqueta: ese PC abre «Sincronizar», y aquí sale lo que hay que enseñar a las cámaras. */
+    private void sincronizar(final Red.Pc p) {
+        if (pidiendo) return;
+        decir("Abriendo «Sincronizar» en «" + p.nombre + "»…");
+        aparte(() -> {
+            JSONObject r = Red.conexion(p, movil(), "sync");
+            if (r == null) { sinPermiso(p); return; }
+            final String u = p.base() + r.getString("path"), fp = r.getString("fp");
+            runOnUiThread(() -> {
+                decir("");
+                startActivity(new Intent(this, Claqueta.class).putExtra("u", u).putExtra("fp", fp));
+            });
         });
     }
 

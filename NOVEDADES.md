@@ -1,5 +1,21 @@
 # Novedades de cam-ui
 
+## pack 79 — 2026.12.25
+- **La pantalla y la cámara de un móvil ya no van por detrás de las demás, sin sincronizar nada.** El móvil dice a
+  qué hora toma cada imagen, y cam-ui hace que las otras cámaras lo esperen lo justo (de 0,2 a 0,5 s). Si la wifi
+  va a trompicones, sigue cuadrando.
+  - Todo el mosaico va ese rato por detrás de la vida real. En una grabación no se nota (el sonido del PC también
+    lo espera). Si en una videollamada molesta, se apaga en «Cámaras → Esperar a los móviles, para que vayan todas
+    a la vez».
+  - Si ya lo habías sincronizado, tus ajustes se conservan.
+  - Queda lo que tarde cada cámara por dentro, unas centésimas: para eso sigue estando «Sincronizar».
+- **«Sincronizar» desde la app de Android, sin navegador ni código.** Se toca «Sincronizar» junto al PC, en él se
+  abre la ventana sola y el móvil ya es la claqueta: a pantalla completa, con el brillo al máximo y el volumen alto
+  (al salir, todo como estaba). También mientras comparte su pantalla.
+- **El mosaico ya no se corta cuando un móvil baja la calidad de su imagen.** Al empezar a compartir se recolocaba
+  entero tres o cuatro veces seguidas; ahora solo si el móvil se gira.
+- App de Android 1.4: «↻ Refrescar» mira primero los sitios más probables.
+
 ## pack 78 — 2026.12.25
 - **App de Android 1.3: se actualiza sola.** Hay que instalar esta a mano (la última vez); después mira ella un
   par de veces al día si hay otra versión.
