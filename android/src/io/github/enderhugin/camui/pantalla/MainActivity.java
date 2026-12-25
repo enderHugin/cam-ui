@@ -30,7 +30,7 @@ import org.json.JSONObject;
  *  un toque. También se abre desde la página del móvil de cam-ui con
  *  camui://pantalla?b=...&s=...&f=...&n=...&q=...&k=... (y entonces ese cam-ui queda en la lista). */
 public class MainActivity extends Activity {
-    private static final int PERMISOS = 1, PANTALLA = 2;
+    private static final int PERMISOS = 1, PANTALLA = 2, PERMISOS_CAMARA = 3;
     private static final int VERDE = 0xff37c871, GRIS = 0xff9a9a9a, TARJETA = 0x22888888, CLARO = 0xfff0f0f0;
 
     private static Uri enlace;            // lo que se comparte, o lo último que se compartió
@@ -39,6 +39,12 @@ public class MainActivity extends Activity {
 
     private TextView texto, titulo;
     private Button boton, nueva, permitir, refrescar;
+    private TextView textoCamara;
+    private LinearLayout bloqueCamara;
+    private android.widget.ImageView vista; // lo que manda la cámara
+    private byte[] vistaDe;
+    private static Red.Pc paraCamara;       // a quién, mientras Android pregunta
+    private static boolean retomada;
     private LinearLayout filas;
     private String pintado = "";
     private int dp;
@@ -63,8 +69,27 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lb = sitio(-2, 14);
         lb.gravity = Gravity.CENTER_HORIZONTAL;
         l.addView(boton, lb);
+        bloqueCamara = new LinearLayout(this);
+        bloqueCamara.setOrientation(LinearLayout.VERTICAL);
+        textoCamara = letras("", 17, CLARO);
+        textoCamara.setGravity(Gravity.CENTER);
+        bloqueCamara.addView(textoCamara, sitio(-1, 0));
+        vista = new android.widget.ImageView(this);
+        vista.setAdjustViewBounds(true);
+        LinearLayout.LayoutParams lv = new LinearLayout.LayoutParams(-1, 170 * dp);
+        lv.topMargin = 8 * dp;
+        bloqueCamara.addView(vista, lv);
+        LinearLayout bc = new LinearLayout(this);
+        bc.addView(accion("Detener la cámara", v -> startService(new Intent(this, CamaraService.class).setAction("parar"))), new LinearLayout.LayoutParams(0, -2, 1));
+        bc.addView(accion("Cambiar de cámara", v -> {
+            getSharedPreferences("ajustes", MODE_PRIVATE).edit().putBoolean("frontal", !CamaraService.frontal(this)).apply();
+            startService(new Intent(this, CamaraService.class).setAction("cambiar"));
+        }), new LinearLayout.LayoutParams(0, -2, 1));
+        bloqueCamara.addView(bc, sitio(-1, 4));
+        bloqueCamara.setVisibility(View.GONE);
+        l.addView(bloqueCamara, sitio(-1, 14));
         nueva = accion("Actualizar esta app", v -> {
-            if (PantallaService.activo) aviso("Deja antes de compartir la pantalla.");
+            if (PantallaService.activo || CamaraService.activo) aviso("Deja antes de compartir.");
             else Actualizar.ahora(getApplicationContext());
         });
         LinearLayout.LayoutParams ln = sitio(-2, 14);
@@ -97,6 +122,14 @@ public class MainActivity extends Activity {
         g.setChecked(PantallaService.girar);
         g.setOnCheckedChangeListener((v, si) -> { PantallaService.girar = si; pr.edit().putBoolean("girar", si).apply(); });
         l.addView(g, sitio(-1, 24));
+        CheckBox mi = new CheckBox(this);
+        mi.setText("Con la cámara, mandar también el sonido del micrófono");
+        mi.setChecked(CamaraService.micro(this));
+        mi.setOnCheckedChangeListener((v, si) -> {
+            pr.edit().putBoolean("micro", si).apply();
+            if (CamaraService.activo) aviso("Valdrá la próxima vez que compartas la cámara.");
+        });
+        l.addView(mi, sitio(-1, 12));
         CheckBox a = new CheckBox(this);
         a.setText(Build.VERSION.SDK_INT >= 31 ? "Que esta app se actualice sola, cuando no la estés usando"
             : "Avisar cuando haya una versión nueva de esta app");
@@ -156,7 +189,7 @@ public class MainActivity extends Activity {
         // primero los conocidos, y de ellos los encendidos
         java.util.Collections.sort(pcs, (x, y) -> orden(x) != orden(y) ? orden(x) - orden(y) : x.nombre.compareToIgnoreCase(y.nombre));
         boolean activo = PantallaService.activo;
-        StringBuilder f = new StringBuilder().append(activo).append(lista.buscando());
+        StringBuilder f = new StringBuilder().append(activo).append(CamaraService.activo).append(lista.buscando());
         int app = 0;
         for (Red.Pc p : pcs) {
             f.append('|').append(p.id).append(p.nombre).append(p.conocido()).append(lista.encendido(p)).append(p.host).append(p.pack);
@@ -204,12 +237,17 @@ public class MainActivity extends Activity {
             c.addView(uno, sitio(-1, 6));
             return c;
         }
-        if (si && !activo) uno.addView(accion("Compartir la pantalla", v -> compartir(p)));
-        if (si && p.pack >= 79) uno.addView(accion("Sincronizar", v -> sincronizar(p)));
+        if (si && !activo) uno.addView(accion("Compartir la pantalla", v -> compartir(p)), new LinearLayout.LayoutParams(0, -2, 1));
+        if (si && p.pack >= 80 && !CamaraService.activo) uno.addView(accion("Compartir la cámara", v -> compartirCamara(p)), new LinearLayout.LayoutParams(0, -2, 1));
         if (uno.getChildCount() > 0) c.addView(uno, sitio(-1, 6));
         LinearLayout dos = new LinearLayout(this);
+        if (si && p.pack >= 79) {
+            LinearLayout sin = new LinearLayout(this);
+            sin.addView(accion("Sincronizar", v -> sincronizar(p)), new LinearLayout.LayoutParams(0, -2, 1));
+            c.addView(sin, sitio(-1, 2));
+        }
         if (si) {
-            dos.addView(accion("Cámara", v -> camara(p)), new LinearLayout.LayoutParams(0, -2, 1));
+            if (p.pack < 80) dos.addView(accion("Cámara", v -> camara(p)), new LinearLayout.LayoutParams(0, -2, 1));
             dos.addView(accion("Ver", v -> {
                 if (p.ver > 0) web("http://" + p.host + ":" + p.ver + "/");
                 else aviso("Para verlo desde aquí, enciende «En la red» en ese cam-ui.");
@@ -332,6 +370,49 @@ public class MainActivity extends Activity {
         });
     }
 
+    /** La cámara de este móvil, desde la propia app: sigue al cambiar de app y con el móvil apagado. */
+    private void compartirCamara(final Red.Pc p) {
+        if (pidiendo) return;
+        paraCamara = p;
+        ArrayList<String> faltan = new ArrayList<>();
+        falta(faltan, Manifest.permission.CAMERA);
+        if (CamaraService.micro(this)) falta(faltan, Manifest.permission.RECORD_AUDIO);
+        if (Build.VERSION.SDK_INT >= 33) falta(faltan, Manifest.permission.POST_NOTIFICATIONS);
+        if (faltan.isEmpty()) { empezarCamara(); return; }
+        Actualizar.preguntando = true;
+        requestPermissions(faltan.toArray(new String[0]), PERMISOS_CAMARA);
+    }
+
+    private void empezarCamara() {
+        final Red.Pc p = paraCamara;
+        if (p == null) return;
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            decir("Sin permiso para la cámara no se puede. Si Android ya no pregunta: Ajustes → Aplicaciones → cam-ui pantalla → Permisos.");
+            return;
+        }
+        aparte(() -> {
+            JSONObject r = Red.conexion(p, movil(), "camera");
+            if (r == null) { sinPermiso(p); return; }
+            final Uri u = new Uri.Builder().scheme("camui").authority("camara").appendQueryParameter("b", p.base())
+                .appendQueryParameter("s", r.getString("sid")).appendQueryParameter("f", r.getString("fp")).appendQueryParameter("c", p.ca)
+                .appendQueryParameter("n", p.nombre).build();
+            runOnUiThread(() -> {
+                if (isFinishing()) return;
+                Intent s = new Intent(this, CamaraService.class).setAction("empezar").setData(u);
+                if (Build.VERSION.SDK_INT >= 26) startForegroundService(s); else startService(s);
+            });
+        });
+    }
+
+    /** Si algo cerró la app con la cámara en marcha: sigue ella sola al abrirla (no hay que decir que sí otra vez). */
+    private void retomarCamara() {
+        if (retomada) return;
+        retomada = true;
+        Uri u = CamaraService.pendiente(this);
+        if (u == null || CamaraService.activo) return;
+        for (Red.Pc p : lista.ver()) if (p.conocido() && p.ca.equals(u.getQueryParameter("c"))) { compartirCamara(p); return; }
+    }
+
     private void camara(final Red.Pc p) {
         if (!pidiendo) decir("");
         aparte(() -> {
@@ -402,7 +483,10 @@ public class MainActivity extends Activity {
     }
 
     // sin esos permisos también vale: solo se pierde el sonido, o el aviso
-    @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) { if (r == PERMISOS) pedirPantalla(); }
+    @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) {
+        if (r == PERMISOS) pedirPantalla();
+        if (r == PERMISOS_CAMARA) { Actualizar.preguntando = false; empezarCamara(); }
+    }
 
     private void pedirPantalla() {
         MediaProjectionManager m = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
@@ -438,14 +522,27 @@ public class MainActivity extends Activity {
                 ? "Seguir compartiendo" + (antes.getQueryParameter("n") == null ? "" : " con " + antes.getQueryParameter("n")) : "Compartir la pantalla";
             if (!b.contentEquals(boton.getText())) boton.setText(b);
             boton.setVisibility(activo || antes != null || (enlace != null && !deLista) ? View.VISIBLE : View.GONE);
+            boolean cam = CamaraService.activo;
+            String c = cam ? "Compartiendo la cámara" + (CamaraService.enlace == null ? "" : " con " + CamaraService.enlace.getQueryParameter("n"))
+                + ".\n\n" + CamaraService.estado + "\n\nSigue aunque cambies de app o apagues la pantalla." : CamaraService.aviso;
+            if (!c.contentEquals(textoCamara.getText())) textoCamara.setText(c);
+            bloqueCamara.setVisibility(c.isEmpty() ? View.GONE : View.VISIBLE);
+            for (int i = 1; i < bloqueCamara.getChildCount(); i++) bloqueCamara.getChildAt(i).setVisibility(cam ? View.VISIBLE : View.GONE);
+            byte[] j = cam ? CamaraService.ultima : null;
+            if (j != vistaDe) {
+                vistaDe = j;
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inSampleSize = 2;
+                vista.setImageBitmap(j == null ? null : android.graphics.BitmapFactory.decodeByteArray(j, 0, j.length, o));
+            }
             pintar();
-            h.postDelayed(this, 500);
+            h.postDelayed(this, cam ? 200 : 500);
         }
     };
 
     @Override protected void onStart() { super.onStart(); Actualizar.aLaVista = true; Actualizar.preguntar(getApplicationContext()); }
     @Override protected void onStop() { Actualizar.aLaVista = false; Actualizar.alSalir(this); super.onStop(); }
-    @Override protected void onResume() { super.onResume(); lista.buscar(true); h.post(mirar); }
+    @Override protected void onResume() { super.onResume(); lista.buscar(true); h.post(mirar); retomarCamara(); }
     @Override protected void onPause() { h.removeCallbacks(mirar); lista.buscar(false); super.onPause(); }
     @Override protected void onDestroy() { Actualizar.preguntando = false; cerrar(); super.onDestroy(); }
 }

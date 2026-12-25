@@ -117,7 +117,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.25"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 79                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 80                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -4639,7 +4639,7 @@ PHONECAM_JPEG_QUALITY = 0.82
 # en iPhone/iPad, Larix Screencaster hacia una emisión que cam-ui deja esperando (ver _is_listen_spec).
 PHONE_APP_URL = "https://enderhugin.github.io/cam-ui/cam-ui-pantalla.apk"
 PHONE_APP_ID = "io.github.enderhugin.camui.pantalla"
-PHONE_APP_VERSION = 5                      # el versionCode publicado (android/VERSION)
+PHONE_APP_VERSION = 6                      # el versionCode publicado (android/VERSION)
 PHONECAM_JPEG_MAX = 6 * 1024 * 1024    # tope de tamaño por fotograma recibido, contra abusos
 PHONECAM_STALE_SECONDS = 8             # sin fotogramas nuevos este tiempo: la cámara se da por caída
 PHONECAM_STATS_SECONDS = 5.0           # cada cuánto se anota en camui.log cómo llega cada móvil
@@ -6860,8 +6860,9 @@ class PhoneCamHub:
         return True
 
     def app_session(self, key, label, ip, kind):
-        """La app de un móvil ya emparejado quiere mandar su pantalla (kind "screen") o abrir la página de
-        su cámara ("cam"). None si no se le conoce."""
+        """La app de un móvil ya emparejado quiere mandar su pantalla (kind "screen"), su cámara ("camera",
+        pack 80), abrir la página de su cámara ("cam", antes) o hacer de claqueta ("sync"). None si no se
+        le conoce."""
         info = self.upgrade_device_name(key, label)
         if not isinstance(info, dict):
             return None
@@ -6872,15 +6873,17 @@ class PhoneCamHub:
                 self.token, self.new_session(name), key)}
         if kind == "sync":
             return self.app_sync(name)
-        old = info.get("screen_sid")
+        slot = "cam_sid" if kind == "camera" else "screen_sid"
+        old = info.get(slot)
         if not (old and self.latest(old) is not None and self.in_use(old)):   # (la suya sigue puesta: vale)
             with self._lk:
                 self._sessions.pop(old, None)       # (es del mismo móvil: así la nueva se llama igual)
-            old = self.new_session("Pantalla de " + name, ip=ip)
+            old = self.new_session(name if kind == "camera" else "Pantalla de " + name, ip=ip)
             with self._lk:
+                self._sessions[old]["app"] = True
                 devices = _phonecam_load_devices()
                 if isinstance(devices.get(key), dict):
-                    devices[key]["screen_sid"] = old
+                    devices[key][slot] = old
                     _phonecam_save_devices(devices)
         return {"ok": True, "sid": old, "fp": self.cert_fp}
 
@@ -7003,9 +7006,10 @@ class PhoneCamHub:
         cutoff = time.time() - PHONECAM_SESSION_MAX_AGE
         with self._lk:
             dead = [sid for sid, s in self._sessions.items() if s["ts"] and s["ts"] < cutoff]
-        # (pack 78) la pantalla de un móvil que sigue en el mosaico, no: quizá solo se ha apagado, o ha
-        # salido un rato de la wifi. Si se olvidara, al volver se le diría que esa conexión ya no existe.
-        dead = [sid for sid in dead if not (self.is_screen(sid) and self.in_use(sid))]
+        # (pack 78) lo que manda la app de un móvil que sigue en el mosaico, no: quizá solo se ha apagado, o
+        # ha salido un rato de la wifi. Si se olvidara, al volver se le diría que esa conexión ya no existe.
+        dead = [sid for sid in dead if not ((self.is_screen(sid) or (self._sessions.get(sid) or {}).get("app"))
+                                            and self.in_use(sid))]
         with self._lk:
             for sid in dead:
                 if sid in self._sessions and self._sessions[sid]["ts"] < cutoff:

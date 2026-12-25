@@ -11,7 +11,14 @@
     <!-- para que Android no duerma la wifi entre imagen e imagen mientras se comparte -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
-    <!-- Android lo exige para capturar el sonido de las apps; el micrófono no se usa -->
+    <!-- la cámara del móvil, y su micrófono (solo con «Compartir la cámara») -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- (Android también lo exige para capturar el sonido de las apps) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- para actualizarse sola: instalar (se permite una vez, en Ajustes), sin preguntar cada vez (desde
          Android 12), y que se siga mirando después de apagar el móvil -->
@@ -37,6 +44,8 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density" />
         <service android:name=".PantallaService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".CamaraService" android:exported="false"
+            android:foregroundServiceType="camera|microphone" />
         <service android:name=".Actualizar" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <receiver android:name=".Actualizar$Resultado" android:exported="false">
             <intent-filter>

@@ -53,7 +53,7 @@ public final class Actualizar extends JobService {
     /** ¿Tiene el permiso de instalar (Ajustes de Android)? */
     static boolean permiso(Context c) { return Build.VERSION.SDK_INT < 26 || c.getPackageManager().canRequestPackageInstalls(); }
 
-    private static boolean libre() { return !aLaVista && !hablando && !preguntando && !PantallaService.activo; }
+    private static boolean libre() { return !aLaVista && !hablando && !preguntando && !PantallaService.activo && !CamaraService.activo; }
 
     // ---- cuándo --
 

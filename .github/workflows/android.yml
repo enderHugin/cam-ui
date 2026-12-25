@@ -38,6 +38,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated -camera-front emulated
           script: python android/prueba_emulador.py app.apk nueva.apk otra.apk
       - uses: actions/upload-artifact@v4
         if: always()

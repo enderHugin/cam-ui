@@ -119,6 +119,18 @@ def tap(*texts, secs=20):
     return None
 
 
+def find(w):
+    """Como tap, pero subiendo y bajando la lista si no está a la vista."""
+    for step in (None, "up", "up", "up", "down", "down", "down", "down"):
+        if step:
+            y = ("480", "200") if step == "up" else ("200", "480")
+            adb("shell", "input", "swipe", "20", y[0], "20", y[1], "300")
+            time.sleep(1)
+        if tap(w, secs=3):
+            return w
+    return None
+
+
 def until(cond, secs):
     t = time.time() + secs
     while time.time() < t:
@@ -489,6 +501,79 @@ try:
     print("8d) «Sincronizar» en la app: la claqueta parpadea (de {0:.0f} a {1:.0f}), se ve en la pantalla que se "
           "comparte, y «Volver» OK".format(min(lights), max(lights)))
     stop_share()
+    # (app 1.5) la cámara del móvil, desde la app
+    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+    grows = lambda k, by=5, secs=20: (lambda n: until(lambda: hub.latest(k)[1] > n + by, secs))(hub.latest(k)[1])
+    still = lambda k: (time.sleep(4), hub.latest(k)[1])[1] == (time.sleep(4), hub.latest(k)[1])[1]
+    cams = lambda: [k for k in hub._sessions if hub._sessions[k].get("app") and not hub.is_screen(k) and hub.latest(k)[1] > 5]
+    pic = lambda k: Image.open(io.BytesIO(hub.latest(k)[0])).convert("RGB")
+    adb("emu", "sensor", "set", "acceleration", "0:9.81:0")
+    assert find("Compartir la cámara"), texts()
+    accept(cams)
+    assert until(cams, 40), ("no llega la cámara", texts())
+    kc = cams()[0]
+    assert hub.session_name(kc).startswith("Android"), hub.session_name(kc)
+    assert until(lambda: pic(kc).height > pic(kc).width, 10), pic(kc).size
+    n, t = hub.latest(kc)[1], time.time()
+    time.sleep(5)
+    fps = (hub.latest(kc)[1] - n) / (time.time() - t)
+    pic(kc).save(os.path.join(OUT, "8e_derecho.png"))
+    shot("8e_camara")
+    assert np.asarray(pic(kc)).std() > 5 and hub._sessions[kc].get("cap"), "no se ve nada"
+    adb("emu", "sensor", "set", "acceleration", "9.81:0:0")
+    assert until(lambda: pic(kc).width > pic(kc).height, 15), pic(kc).size
+    pic(kc).save(os.path.join(OUT, "8e_tumbado.png"))
+    adb("emu", "sensor", "set", "acceleration", "0:9.81:0")
+    assert until(lambda: pic(kc).height > pic(kc).width, 15), pic(kc).size
+    print("8e) «Compartir la cámara»: llega derecha, y girada al girar el móvil ({0:.0f} por segundo) OK".format(fps))
+    adb("shell", "am", "start", "-a", "android.settings.SETTINGS")
+    time.sleep(3)
+    assert grows(kc), "al cambiar de app se corta"
+    adb("shell", "input", "keyevent", "223")
+    time.sleep(12)
+    assert grows(kc), "con el móvil apagado se corta"
+    adb("shell", "input", "keyevent", "224")
+    adb("shell", "wm", "dismiss-keyguard")
+    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+    print("8f) sigue al cambiar de app, y con el móvil apagado OK")
+    had, find_ = set(hub._sessions), find("Compartir la pantalla")
+    assert find_, texts()
+    new = lambda: [k for k in hub._sessions if k not in had and hub.latest(k)[1] > 5]
+    accept(new)
+    assert until(new, 40), texts()
+    ks = new()[0]
+    assert hub.is_screen(ks) and grows(ks, 3, 30) and grows(kc), "la pantalla y la cámara a la vez"
+    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+    assert find("Cambiar de cámara"), texts()
+    time.sleep(3)
+    assert grows(kc, 5, 30), "al cambiar de cámara no sigue"
+    assert "camui-camara" in adb("logcat", "-d", "-s", "camui-camara"), "sin registro"
+    print("8g) la cámara y la pantalla a la vez, y cambiar de cámara OK")
+    adb("shell", "am", "start", "-a", "android.media.action.STILL_IMAGE_CAMERA")
+    time.sleep(3)
+    for _i in range(3):                          # (lo que pregunte la primera vez)
+        tap("While using the app", "Allow", "NEXT", "Next", "Only this time", secs=3)
+    lost = still(kc)
+    shot("8h_otra_app")
+    adb("shell", "input", "keyevent", "3")
+    for x in ("com.android.camera2", "com.google.android.GoogleCamera"):
+        adb("shell", "am", "force-stop", x)
+    assert grows(kc, 5, 40), "al soltar la cámara la otra app, no vuelve"
+    print("8h) otra app {0}; al salir de ella, sigue sola OK".format(
+        "se queda la cámara: se le deja" if lost else "abre la cámara (aquí no se la quita)"))
+    adb("shell", "am", "force-stop", PKG)
+    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+    had = set(hub._sessions)
+    new = lambda: [k for k in cams() if k not in had]
+    assert until(new, 40), ("cerrada a medias, al abrirla no sigue", texts())
+    kc = new()[0]
+    assert find("Detener la cámara"), texts()
+    time.sleep(3)
+    assert still(kc), "sigue mandando"
+    print("8i) cerrada a medias: al abrirla sigue sola; «Detener la cámara», para OK")
+    adb("shell", "am", "force-stop", PKG)
+    adb("shell", "am", "start", "-n", PKG + "/.MainActivity")
+    time.sleep(3)
     print("8b) si no sale solo: «Refrescar» y «Añadir a mano» lo encuentran OK")
     print("8) olvidado en el PC: «Conectar», el mismo código en los dos ({0}), y ya comparte OK".format(code))
 
