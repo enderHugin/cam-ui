@@ -30,5 +30,10 @@ tests/_*.mkv
 !site/
 !site/**
 !site/fonts/*.woff2
+!android/
+!android/**
+android/__pycache__/
+android/*.apk
+*.p12
 _site/
 tools/__pycache__/

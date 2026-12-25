@@ -128,7 +128,10 @@ cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para 
   - **Android** (pack 69): en la misma página de la cámara del móvil, botón «Compartir la pantalla
     de este móvil». Los navegadores de los móviles no pueden copiar la pantalla, así que lo hace una
     app pequeña que se descarga ahí mismo la primera vez (`site/cam-ui-pantalla.apk`, código en
-    `android/`; Android 7 o más nuevo; con el sonido de las apps desde Android 10). También sirve
+    `android/`; Android 7 o más nuevo; con el sonido de las apps desde Android 10). Desde la 1.2 (pack 76)
+    la app busca los cam-ui de la red: la lista dice cuáles están encendidos, y con «Conectar» (el mismo
+    código en los dos, y «Permitir» en el PC) queda conectada para siempre; después, un toque. Se buscan por
+    el puerto UDP 8557; si hay cortafuegos en el PC, hay que dejarlo pasar. También sirve
     ScreenStream (gratis, código abierto): en modo MJPEG basta añadir como cámara de red la
     dirección que enseña (`http://IP:8080`; cam-ui encuentra la imagen sola), o en modo RTSP
     `rtsp://IP:8554/screen`, también con su sonido.

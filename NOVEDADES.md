@@ -1,5 +1,18 @@
 # Novedades de cam-ui
 
+## pack 76 — 2026.12.25
+- **App de Android 1.2: busca ella los cam-ui de tu red** (hay que descargarla otra vez; se instala encima).
+  Al abrirla sale la lista, con los que están encendidos ahora mismo y los conocidos que no responden.
+  - Uno nuevo: «Conectar». Sale el mismo código en el móvil y en el PC, y en el PC se pulsa «Permitir».
+    **Solo la primera vez**: queda recordado en los dos lados, aunque se cierren, se reinicien o al PC le
+    cambie la IP.
+  - Uno conocido: «Compartir la pantalla» con un toque, «Cámara» (abre su página ya autorizada), «Ver» (lo que
+    sale de ese PC, si tiene «En la red» encendida) y «Olvidar».
+  - Un móvil que ya entró por la página (código QR) no tiene que hacer nada: al compartir desde ella, ese PC
+    queda en la lista.
+  - Lo que Android pregunta cada vez, «¿dejar ver la pantalla?», no se puede guardar: es cosa de Android.
+- Los móviles así conectados salen en Ajustes, con los demás, y ahí se les puede cambiar el nombre u olvidar.
+
 ## pack 75 — 2026.12.24
 - **Sincronizar la pantalla de un móvil con más precisión**: si abres la claqueta en el mismo móvil que
   comparte su pantalla, se mide el parpadeo de verdad, como en una cámara (la ventana ahora lo dice). Si esa

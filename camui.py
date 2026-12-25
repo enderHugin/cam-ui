@@ -115,7 +115,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
-APP_VERSION = "2026.12.24"            # ha de coincidir con el archivo VERSION del repositorio
+APP_VERSION = "2026.12.25"            # ha de coincidir con el archivo VERSION del repositorio
 APP_PACK = 76                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
@@ -4945,6 +4945,8 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
       <p>2. Compartir. Android pregunta si dejas ver la pantalla; se manda tambi&eacute;n el sonido de
       las apps, no el micro.</p>
       <a class="btn" id="mgo">&#9654;&#65039; Compartir ahora</a>
+      <p>La pr&oacute;xima vez no hace falta esta p&aacute;gina: abre la app (se llama <b>cam-ui pantalla</b>) y
+      este PC saldr&aacute; en su lista.</p>
     </div>
     <div id="mios" style="display:none">
       <b>La pantalla de este iPhone o iPad, en cam-ui</b>
