@@ -1,15 +1,16 @@
 # app-windows.yml
 # cam-ui en un Windows de verdad: la app de Android lo encuentra en la red, se empareja y manda su pantalla
-# (tests/ui_app_red.py, con el código de la app que habla con la red).
-name: App de Android con cam-ui en Windows
+# (tests/ui_app_red.py, con el código de la app que habla con la red); y un iPad de mentira duplica la suya, con
+# el UxPlay publicado (site/uxplay-windows.zip, tests/ui_windows_airplay.py).
+name: Móviles con cam-ui en Windows
 on:
   push:
-    paths: ["android/**", "tests/ui_app_red.py", ".github/workflows/app-windows.yml"]
+    paths: ["camui.py", "site/uxplay-windows.zip", "android/**", "tests/ui_app_red.py", "tests/ui_windows_airplay.py", ".github/workflows/app-windows.yml"]
   workflow_dispatch:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,5 +19,8 @@ jobs:
       - run: choco install ffmpeg -y --no-progress | Select-Object -Last 3
       - run: pip install -q -r requirements.txt cryptography
       - run: python -u tests/ui_app_red.py
+        env:
+          PYTHONUTF8: "1"
+      - run: python -u tests/ui_windows_airplay.py
         env:
           PYTHONUTF8: "1"

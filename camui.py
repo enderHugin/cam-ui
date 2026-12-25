@@ -6942,8 +6942,8 @@ paso() {{
 
 
 UXPLAY_URL = "https://enderhugin.github.io/cam-ui/uxplay-windows.zip"
-UXPLAY_SHA = "__SHA__"
-UXPLAY_SIZE = 0
+UXPLAY_SHA = "ddf4223cb89250c5180bf6244ecfa60a36a3c3a3f664649ca211ab14a508b064"
+UXPLAY_SIZE = 12333144
 
 
 def airplay_possible():
