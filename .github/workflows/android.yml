@@ -1,6 +1,6 @@
 # android.yml
 # La app de Android que comparte la pantalla del móvil con cam-ui: se construye y se prueba en emuladores
-# de verdad (Android 9, sin sonido de apps; 12; 14, 15 y 16, con sus permisos nuevos). En main, además, firma y publica las versiones nuevas (android/firmar.sh).
+# de verdad (Android 9, sin sonido de apps; 13; 14, 15 y 16, con sus permisos nuevos). En main, además, firma y publica las versiones nuevas (android/firmar.sh).
 name: App de Android
 on:
   push:
@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [28, 31, 34, 35, 36]
+        api: [28, 33, 34, 35, 36]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
