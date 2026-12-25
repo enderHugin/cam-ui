@@ -30,7 +30,7 @@ jobs:
           keytool -genkeypair -keystore k.p12 -storetype PKCS12 -storepass prueba -alias camui -keyalg RSA -keysize 2048 -validity 100 -dname CN=prueba
           J=android/src/io/github/enderhugin/camui/pantalla
           [ ${{ matrix.bloqueo }} = los_dos ] || sed -i 's/WIFI_MODE_FULL_LOW_LATENCY/WIFI_MODE_FULL_HIGH_PERF/' $J/PantallaService.java $J/CamaraService.java
-          [ ${{ matrix.bloqueo }} != ninguno ] || sed -i 's/l.setReferenceCounted(false); l.acquire(); }$/l.setReferenceCounted(false); }/' $J/PantallaService.java $J/CamaraService.java
+          [ ${{ matrix.bloqueo }} != ninguno ] || sed -i '/WifiLock l : wifi/s/l.setReferenceCounted(false); l.acquire(); }$/l.setReferenceCounted(false); }/' $J/PantallaService.java $J/CamaraService.java
           [ ${{ matrix.bloqueo }} != ninguno ] || sed -i 's/    assert held and /    assert True or /' android/prueba_emulador.py
           git diff --stat
           export WEB=http://10.0.2.2:8600/
