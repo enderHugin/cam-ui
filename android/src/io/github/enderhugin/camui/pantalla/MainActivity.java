@@ -31,7 +31,6 @@ import org.json.JSONObject;
  *  camui://pantalla?b=...&s=...&f=...&n=...&q=...&k=... (y entonces ese cam-ui queda en la lista). */
 public class MainActivity extends Activity {
     private static final int PERMISOS = 1, PANTALLA = 2;
-    private static final String APK = "https://enderhugin.github.io/cam-ui/cam-ui-pantalla.apk";
     private static final int VERDE = 0xff37c871, GRIS = 0xff9a9a9a, TARJETA = 0x22888888, CLARO = 0xfff0f0f0;
 
     private static Uri enlace;            // lo que se comparte, o lo último que se compartió
@@ -39,7 +38,7 @@ public class MainActivity extends Activity {
     private static Lista lista;
 
     private TextView texto, titulo;
-    private Button boton, nueva;
+    private Button boton, nueva, permitir;
     private LinearLayout filas;
     private String pintado = "";
     private int dp;
@@ -61,15 +60,28 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams lb = sitio(-2, 14);
         lb.gravity = Gravity.CENTER_HORIZONTAL;
         l.addView(boton, lb);
+        nueva = accion("Actualizar esta app", v -> {
+            if (PantallaService.activo) aviso("Deja antes de compartir la pantalla.");
+            else Actualizar.ahora(getApplicationContext());
+        });
+        LinearLayout.LayoutParams ln = sitio(-2, 14);
+        ln.gravity = Gravity.CENTER_HORIZONTAL;
+        nueva.setVisibility(View.GONE);
+        l.addView(nueva, ln);
+        permitir = accion("Dar permiso para actualizarse sola", v -> {
+            aviso("Activa «Permitir de esta fuente» y vuelve atrás. Solo hace falta una vez.");
+            try { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); }
+            catch (Exception e) { aviso("Este Android no tiene ese ajuste: te preguntará al actualizar."); }
+        });
+        LinearLayout.LayoutParams lp = sitio(-2, 6);
+        lp.gravity = Gravity.CENTER_HORIZONTAL;
+        permitir.setVisibility(View.GONE);
+        l.addView(permitir, lp);
         titulo = letras("", 20, CLARO);
         l.addView(titulo, sitio(-1, 18));
         filas = new LinearLayout(this);
         filas.setOrientation(LinearLayout.VERTICAL);
         l.addView(filas, sitio(-1, 0));
-        nueva = accion("Actualizar esta app", v -> web(APK));
-        LinearLayout.LayoutParams ln = sitio(-2, 14);
-        ln.gravity = Gravity.CENTER_HORIZONTAL;
-        l.addView(nueva, ln);
         final SharedPreferences pr = getSharedPreferences("ajustes", MODE_PRIVATE);
         PantallaService.girar = pr.getBoolean("girar", true);
         CheckBox g = new CheckBox(this);
@@ -77,6 +89,14 @@ public class MainActivity extends Activity {
         g.setChecked(PantallaService.girar);
         g.setOnCheckedChangeListener((v, si) -> { PantallaService.girar = si; pr.edit().putBoolean("girar", si).apply(); });
         l.addView(g, sitio(-1, 24));
+        CheckBox a = new CheckBox(this);
+        a.setText(Build.VERSION.SDK_INT >= 31 ? "Que esta app se actualice sola, cuando no la estés usando"
+            : "Avisar cuando haya una versión nueva de esta app");
+        a.setChecked(Actualizar.sola(this));
+        a.setOnCheckedChangeListener((v, si) -> { pr.edit().putBoolean("sola", si).apply(); Actualizar.programar(this); });
+        l.addView(a, sitio(-1, 12));
+        l.addView(letras("Versión " + Actualizar.nombreDeEsta(this), 13, GRIS), sitio(-1, 16));
+        Actualizar.programar(this);
         ScrollView s = new ScrollView(this);
         s.addView(l);
         setContentView(s);
@@ -121,10 +141,6 @@ public class MainActivity extends Activity {
         catch (Exception e) { aviso("No hay navegador para abrir " + u); }
     }
 
-    private int version() {
-        try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; } catch (Exception e) { return 0; }
-    }
-
     // ---- la lista --
 
     private void pintar() {
@@ -139,10 +155,13 @@ public class MainActivity extends Activity {
             if (lista.encendido(p)) app = Math.max(app, p.app);
         }
         try { app = Math.max(app, Integer.parseInt(enlace.getQueryParameter("v"))); } catch (Exception e) { }
-        f.append(app);
+        app = Math.max(app, Actualizar.hay);
+        boolean falta = Build.VERSION.SDK_INT >= 31 && Actualizar.sola(this) && !Actualizar.permiso(this);
+        f.append(app).append(falta);
         if (f.toString().equals(pintado)) return; // (si nada cambia no se toca: se podría estar pulsando un botón)
         pintado = f.toString();
-        nueva.setVisibility(app > version() ? View.VISIBLE : View.GONE);
+        nueva.setVisibility(app > Actualizar.version(this) ? View.VISIBLE : View.GONE);
+        permitir.setVisibility(falta ? View.VISIBLE : View.GONE);
         titulo.setText("Los cam-ui de tu red");
         filas.removeAllViews();
         for (Red.Pc p : pcs) filas.addView(fila(p, activo), sitio(-1, 12));
@@ -196,14 +215,14 @@ public class MainActivity extends Activity {
     /** Pregunta algo a un cam-ui sin parar la pantalla. */
     private void aparte(final Trabajo t) {
         if (pidiendo) return;
-        pidiendo = true;
+        pidiendo = Actualizar.hablando = true;
         new Thread(() -> {
             try { t.hacer(); }
             catch (Exception e) {
                 String m = e.getMessage();
                 boolean red = e instanceof java.net.SocketException || e instanceof java.net.SocketTimeoutException || e instanceof javax.net.ssl.SSLException;
                 runOnUiThread(() -> { cerrar(); decir(red || m == null ? "Ese cam-ui no contesta ahora mismo. Prueba otra vez." : m); });
-            } finally { pidiendo = false; }
+            } finally { pidiendo = Actualizar.hablando = false; }
         }, "pedir").start();
     }
 
@@ -310,6 +329,7 @@ public class MainActivity extends Activity {
 
     private void empezar() {
         if (enlace == null) return;
+        Actualizar.preguntando = true; // (que no se actualice mientras Android pregunta)
         ArrayList<String> faltan = new ArrayList<>();
         if (Build.VERSION.SDK_INT >= 29) falta(faltan, Manifest.permission.RECORD_AUDIO);
         if (Build.VERSION.SDK_INT >= 33) falta(faltan, Manifest.permission.POST_NOTIFICATIONS);
@@ -334,6 +354,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onActivityResult(int r, int res, Intent d) {
         if (r != PANTALLA) return;
+        Actualizar.preguntando = false;
         if (res != RESULT_OK || d == null || enlace == null) { PantallaService.aviso = "No se ha compartido la pantalla."; return; }
         if (!deLista) recordar(enlace);
         Intent s = new Intent(this, PantallaService.class).setData(enlace).putExtra("res", res).putExtra("datos", d);
@@ -344,6 +365,7 @@ public class MainActivity extends Activity {
     private final Runnable mirar = new Runnable() {
         public void run() {
             boolean activo = PantallaService.activo;
+            if (!Actualizar.estado.isEmpty()) { decir(Actualizar.estado); Actualizar.estado = ""; }
             String n = enlace == null ? null : enlace.getQueryParameter("n");
             String t = activo
                 ? "Compartiendo la pantalla con " + (n == null ? "cam-ui" : n) + ".\n\n" + PantallaService.estado
@@ -359,7 +381,9 @@ public class MainActivity extends Activity {
         }
     };
 
+    @Override protected void onStart() { super.onStart(); Actualizar.aLaVista = true; Actualizar.preguntar(getApplicationContext()); }
+    @Override protected void onStop() { Actualizar.aLaVista = false; Actualizar.alSalir(this); super.onStop(); }
     @Override protected void onResume() { super.onResume(); lista.buscar(true); h.post(mirar); }
     @Override protected void onPause() { h.removeCallbacks(mirar); lista.buscar(false); super.onPause(); }
-    @Override protected void onDestroy() { cerrar(); super.onDestroy(); }
+    @Override protected void onDestroy() { Actualizar.preguntando = false; cerrar(); super.onDestroy(); }
 }

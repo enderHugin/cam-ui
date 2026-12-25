@@ -25,7 +25,11 @@ jobs:
           pip install -q numpy pillow cryptography
           sudo apt-get install -y -qq python3-tk ffmpeg > /dev/null
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
-          bash android/construir.sh app.apk
+          keytool -genkeypair -keystore k.p12 -storetype PKCS12 -storepass prueba -alias camui -keyalg RSA -keysize 2048 -validity 100 -dname CN=prueba
+          export WEB=http://10.0.2.2:8600/
+          CLAVE=$PWD/k.p12 CLAVE_PASS=prueba bash android/construir.sh app.apk
+          CLAVE=$PWD/k.p12 CLAVE_PASS=prueba VERSION="9.9 900" bash android/construir.sh nueva.apk
+          VERSION="9.9 901" bash android/construir.sh otra.apk
       - uses: reactivecircus/android-emulator-runner@v2
         env:
           CAPTURAS: capturas
@@ -34,7 +38,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: python android/prueba_emulador.py app.apk
+          script: python android/prueba_emulador.py app.apk nueva.apk otra.apk
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -64,7 +68,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -f site/cam-ui-pantalla.apk
+          git add -f site/cam-ui-pantalla.apk site/cam-ui-pantalla.json
           git commit -m "App de Android $(cut -d' ' -f1 android/VERSION), firmada"
           git pull --rebase && git push
           gh workflow run pages.yml --ref main

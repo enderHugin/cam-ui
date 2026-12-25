@@ -342,6 +342,7 @@ public class PantallaService extends Service {
     private void parar(String por) {
         soltar();
         aviso = por;
+        Actualizar.alSalir(this);
         stopForeground(true);
         stopSelf();
     }

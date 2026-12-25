@@ -1,7 +1,10 @@
 # prueba_emulador.py
 """La app de Android de verdad (el APK) en un emulador, contra el cam-ui de verdad (su servidor de móviles).
 La ejecuta GitHub (.github/workflows/android.yml), que tiene aceleración para el emulador; en un PC, con
-un emulador o un móvil conectado por adb:   python3 android/prueba_emulador.py cam-ui-pantalla.apk
+un emulador o un móvil conectado por adb:
+   python3 android/prueba_emulador.py esta.apk nueva.apk otra.apk
+(nueva: la 900, con la misma clave; otra: la 901, con otra clave. Las tres, construidas con
+WEB=http://10.0.2.2:8600/, que es donde esta prueba hace de web de cam-ui.)
 
 1) se instala y se abre con el enlace de la página; se aceptan los permisos y «compartir»;
 2) llega la pantalla (la que se ve: se compara con una captura de adb), con su forma, y sonido;
@@ -14,7 +17,11 @@ un emulador o un móvil conectado por adb:   python3 android/prueba_emulador.py 
 6) (app 1.2) ese cam-ui ha quedado en la lista de la app, encendido: se comparte desde ahí con un toque;
 7) con cam-ui cerrado, la app (cerrada y abierta otra vez) dice que no responde; al volver, con otro
    certificado, vuelve a salir encendido y se comparte sin repetir nada;
-8) si el PC ya no se acuerda del móvil: «Conectar», el mismo código en los dos, y ya puede compartir."""
+8) si el PC ya no se acuerda del móvil: «Conectar», el mismo código en los dos, y ya puede compartir;
+9) (app 1.3) hay versión nueva: la app lo dice; si lo descargado está mal, no se instala;
+10) desde Android 12: con el permiso dado una vez, se actualiza sola, sin tocar nada, al dejar de usarla; nunca
+   mientras se está viendo o compartiendo, ni si la firma otro. En los anteriores, con el botón y el «sí» de
+   Android. Y la nueva sigue conectada a cam-ui, sin repetir nada."""
 import io
 import os
 import html
@@ -22,7 +29,9 @@ import re
 import sys
 import time
 import tempfile
+import threading
 import subprocess
+import http.server
 from collections import deque
 
 import numpy as np
@@ -49,6 +58,42 @@ def texts():
     """Lo que pone ahora en la pantalla del móvil."""
     adb("shell", "uiautomator", "dump", "/sdcard/u.xml")
     return [html.unescape(t) for t in re.findall(r' text="([^"]+)"', adb("shell", "cat", "/sdcard/u.xml"))]
+
+
+WEB = {}                                         # lo que hay en «la web de cam-ui»
+
+
+class Web(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        d = WEB.get(self.path.split("?")[0])
+        self.send_response(200 if d else 404)
+        self.send_header("Content-Length", str(len(d or b"")))
+        self.end_headers()
+        self.wfile.write(d or b"")
+
+    def log_message(self, *a):
+        pass
+
+
+threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 8600), Web).serve_forever, daemon=True).start()
+
+
+def publish(apk, spoil=False):
+    """Pone esa versión en la web (spoil: con un byte cambiado)."""
+    with open(apk, "rb") as f:
+        d = f.read()
+    with open(apk[:-4] + ".json", "rb") as f:
+        WEB["/cam-ui-pantalla.json"] = f.read()
+    WEB["/cam-ui-pantalla.apk"] = d[:-1] + bytes([d[-1] ^ 1]) if spoil else d
+
+
+def installed():
+    return int(re.search(r"versionCode=(\d+)", adb("shell", "dumpsys", "package", PKG)).group(1))
+
+
+def job(k):
+    """Que Android haga ahora lo que haría dentro de unas horas."""
+    print("  ", adb("shell", "cmd", "jobscheduler", "run", "-f", PKG, str(k)).strip())
 
 
 def shot(name):
@@ -269,6 +314,75 @@ try:
     from_list("8")
     stop_share()
     print("8) olvidado en el PC: «Conectar», el mismo código en los dos ({0}), y ya comparte OK".format(code))
+
+    # 9)
+    first, HOMEKEY = installed(), ("shell", "input", "keyevent", "3")
+    start = ("shell", "am", "start", "-n", PKG + "/.MainActivity")
+    publish(sys.argv[2], spoil=True)
+    adb(*HOMEKEY)
+    time.sleep(2)
+    adb(*start)
+    assert until(lambda: "Actualizar esta app" in texts(), 30), texts()
+    shot("9_hay_otra")
+    assert tap("Actualizar esta app")
+    assert until(lambda: any("no coincide con su huella" in t for t in texts()), 30), texts()
+    assert installed() == first < 900
+    print("9) la app dice que hay otra versión; si lo descargado está mal, no la instala OK")
+
+    # 10)
+    if sdk >= 31:
+        assert tap("Dar permiso para actualizarse sola"), texts()
+        time.sleep(2)
+        shot("10_permiso")
+        assert tap("Allow from this source"), texts()
+        adb("shell", "input", "keyevent", "4")
+        assert until(lambda: me in texts() and "Dar permiso para actualizarse sola" not in texts(), 20), texts()
+        publish(sys.argv[3])                     # la de otro
+        assert tap("Actualizar esta app"), texts()
+        assert until(lambda: any("no reconoce la versión descargada" in t for t in texts()), 40), texts()
+        assert installed() == first
+        publish(sys.argv[2])
+        adb(*HOMEKEY)
+        adb(*start)
+        assert until(ok, 30), texts()
+        job(1)                                   # se está viendo: no
+        time.sleep(10)
+        assert installed() == first
+        from_list("10a")
+        adb(*HOMEKEY)
+        job(1)                                   # se está compartiendo: tampoco
+        time.sleep(10)
+        assert installed() == first
+        stop_share()
+        time.sleep(1)
+        adb(*HOMEKEY)
+        t0 = time.time()                         # ni se ve ni se comparte: sola, sin tocar nada
+        assert until(lambda: installed() == 900, 150), adb("shell", "dumpsys", "jobscheduler", PKG)[-3000:]
+        how = "sola, {0:.0f} s después de salir".format(time.time() - t0)
+    else:
+        publish(sys.argv[2])
+        assert tap("Actualizar esta app"), texts()
+        for _i in range(8):
+            w = tap("Settings", "Allow from this source", "Install", "Update", secs=8)
+            print("   toca:", w)
+            if w == "Allow from this source":
+                adb("shell", "input", "keyevent", "4")
+            if until(lambda: installed() == 900, 3):
+                break
+        assert installed() == 900, texts()
+        how = "con el botón"
+    time.sleep(3)
+    adb("shell", "cmd", "statusbar", "expand-notifications")
+    time.sleep(2)
+    shot("10_aviso")
+    adb("shell", "cmd", "statusbar", "collapse")
+    adb(*start)
+    assert until(ok, 40), texts()
+    assert "Actualizar esta app" not in texts()
+    from_list("10b")
+    stop_share()
+    assert len(hub.list_devices()) == 1
+    print("10) actualizada a la 900 ({0}); sigue conectada a cam-ui sin repetir nada OK".format(how))
     print("TODO OK prueba_emulador")
 finally:
     try:

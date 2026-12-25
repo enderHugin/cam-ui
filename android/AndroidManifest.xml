@@ -10,6 +10,11 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Android lo exige para capturar el sonido de las apps; el micrófono no se usa -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- para actualizarse sola: instalar (se permite una vez, en Ajustes), sin preguntar cada vez (desde
+         Android 12), y que se siga mirando después de apagar el móvil -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application android:label="@string/app" android:icon="@drawable/icono" android:allowBackup="false"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask"
@@ -27,5 +32,11 @@
         </activity>
         <service android:name=".PantallaService" android:exported="false"
             android:foregroundServiceType="mediaProjection" />
+        <service android:name=".Actualizar" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <receiver android:name=".Actualizar$Resultado" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

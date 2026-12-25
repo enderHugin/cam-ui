@@ -18,6 +18,6 @@ T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
 printf %s "$CLAVE_P12" | base64 -d > "$T/k.p12"
 CLAVE="$T/k.p12" bash android/construir.sh "$T/n.apk"
 "$BT/apksigner" verify --print-certs "$T/n.apk" | grep -q "SHA-256 digest: $FIRMA" || { echo "::error::no es la clave de siempre: no se instalaría encima"; exit 1; }
-cp "$T/n.apk" "$APK"
+cp "$T/n.apk" "$APK"; cp "$T/n.json" "${APK%.apk}.json"
 echo "firmada: $quiero"
 echo "nueva=si" >> "${GITHUB_OUTPUT:-/dev/null}"
