@@ -37,10 +37,15 @@ assert seen[-1] == "setup" and "down" in seen, seen
 assert SIGN and SIGN[0][0] is True and "OBS" in SIGN[0][1], SIGN
 d = camui.obs_install_dir()
 print("OBS en", d)
-assert d and camui.obs_vcam_register_cmd(d), d
+for base, _dirs, files in os.walk(d):
+    for n in files:
+        if "virtualcam" in n.lower() or "win-dshow" in n.lower():
+            print("   ", os.path.relpath(os.path.join(base, n), d), flush=True)
+print("para registrarla:", camui.obs_vcam_register_cmd(d), flush=True)
 cam = camui.load_pyvirtualcam()
 if cam:
     c = cam.Camera(1280, 720, 30, fmt=cam.PixelFormat.RGB)
     print("cámara virtual:", c.device)
     c.close()
+assert camui.obs_vcam_register_cmd(d), d
 print("TODO OK win_obs")
