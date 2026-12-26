@@ -259,6 +259,11 @@ def units():
     assert [(d["label"], d["spec"]) for d in got] == [("Cam #2", "@y"), ("Cam #1", "@x"), ("Otra", "Otra")]
     got = camui.label_devices([dict(d) for d in devs] + [{"name": "Cam", "alt": "@z"}], {"@x": "Cam #2"})
     assert [d["label"] for d in got] == ["Cam #1", "Cam #2", "Otra", "Cam #3"], got
+    # (pack 84) una sola también conserva el suyo; y si estaba sola y llega otra igual, no cambia de nombre
+    one = [dict(devs[1])]
+    assert camui.label_devices(one, {"@x": "Cam #2"}, video=True)[0]["label"] == "Cam #2"
+    got = camui.label_devices([dict(d) for d in devs], {"@y": "Cam"}, video=True)
+    assert [(d["label"], d["spec"]) for d in got] == [("Cam", "@y"), ("Cam #2", "@x"), ("Otra", "@o")], got
     print("0) funciones: colocación por combinación, la que llega junto a su vecina, máximo "
           "{0} recordadas, cámaras iguales por su nombre alternativo OK".format(camui.LAYOUT_MEMORY_MAX))
 

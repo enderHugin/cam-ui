@@ -107,6 +107,8 @@ cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para 
   mosaico, con la vista previa al tamaño de la pantalla; botón «⛶» sobre la imagen, Esc o doble
   clic para salir), con icono en la bandeja.
 - Botón de pánico (F12) que cierra todos los ffmpeg.
+- Una cámara que se enchufa con cam-ui abierto entra sola en el mosaico en un par de segundos (pack 84); si se
+  desenchufa, su sitio la espera, por si es un corte de un momento. Grabando, no se toca nada hasta parar.
 - Cámara virtual (OBS Studio + `pyvirtualcam`) para usar el mosaico en videollamadas; solo vídeo. Si
   falta OBS, cam-ui ofrece instalarlo, enseñando lo que lleva la descarga y lo que falta (pack 83), o
   registrar su cámara virtual, y luego la activa sola.

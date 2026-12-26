@@ -1,5 +1,16 @@
 # Novedades de cam-ui
 
+## pack 84 — 2026.12.26
+- **Enchufar una cámara: entra sola en el mosaico, en un par de segundos.** Antes cam-ui solo miraba qué cámaras
+  hay al abrirse y con «Refrescar dispositivos». Ahora se entera al momento, y las demás no se vuelven a abrir.
+  - Si la desmarcaste tú en la lista, no entra sola: lo dice, y la marcas si la quieres.
+  - Grabando no se toca nada: entra al parar.
+  - Al desenchufarla, su sitio se queda con «Sin señal», porque puede ser un corte de un momento. Si vuelve, su
+    imagen sale enseguida, aunque sea en otro puerto USB, y con sus ajustes. Para quitarla: desmárcala, o
+    «Refrescar dispositivos».
+- «Refrescar dispositivos» cambiaba el mapa y la lista, pero la imagen no, hasta que algo la reiniciara. Arreglado.
+- Al enchufar una segunda cámara igual a otra, la que ya estaba conserva su nombre y sus ajustes.
+
 ## pack 83 — 2026.12.26
 - **«Instalar OBS Studio» enseña la descarga.** Una barra con los MB que lleva, el porcentaje, la velocidad y lo que
   falta; después, que está pidiendo permiso y que está instalando.

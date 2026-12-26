@@ -117,7 +117,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.26"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 83                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 84                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -370,13 +370,14 @@ def parse_dshow_devices(txt):
     return video, audio
 
 
-def label_devices(devs, known=None):
+def label_devices(devs, known=None, video=False):
     """Añade label (único para la UI) y spec (cadena que se pasa a ffmpeg).
     Si hay dos dispositivos con el mismo nombre se usa el nombre alternativo, y se numeran
     («Cámara #1», «#2»...). known: {nombre alternativo: etiqueta} de las veces anteriores (pack
     51) -- con dos cámaras iguales, cada una conserva su número (y con él su sitio en el mosaico
     y sus ajustes) aunque Windows las liste en otro orden; el nombre alternativo va con el puerto
-    USB donde está enchufada. Sin known (o las que no conoce), en el orden de la lista."""
+    USB donde está enchufada. (pack 84) También si está sola, o si estaba sola y llega otra igual:
+    la que ya estaba no cambia de nombre. Sin known (o las que no conoce), en el orden de la lista."""
     known = known or {}
     total = {}
     for d in devs:
@@ -385,17 +386,19 @@ def label_devices(devs, known=None):
     for d in devs:
         d["dup"] = total[d["name"]] > 1
         d["label"] = None
-        lab = known.get(d.get("alt")) if d["dup"] and d.get("alt") else None
-        if lab and lab not in taken and re.match(re.escape(d["name"]) + r" #\d+$", lab):
+        lab = known.get(d.get("alt")) if d.get("alt") else None
+        if lab and lab not in taken and re.match(re.escape(d["name"]) + r"( #\d+)?$", lab):
             d["label"] = lab
             taken.add(lab)
     seen = {}
     for d in devs:
         n = d["name"]
-        if not d["dup"]:
+        if d["label"] is not None:
+            pass
+        elif not d["dup"]:
             d["label"] = n
-        elif d["label"] is None:
-            k = seen.get(n, 0) + 1
+        else:
+            k = seen.get(n, 1 if n in taken else 0) + 1
             while "{0} #{1}".format(n, k) in taken:
                 k += 1
             seen[n] = k
@@ -404,7 +407,9 @@ def label_devices(devs, known=None):
         if d.get("dev"):
             d["spec"] = d["dev"]            # Linux: /dev/videoN o el nombre de PulseAudio
         else:
-            d["spec"] = d["alt"] if (d["dup"] and d.get("alt")) else n
+            # por su nombre alternativo si hay otra igual y, las de vídeo, siempre (pack 84): así la que está
+            # abierta sigue siendo ella aunque se enchufe otra con el mismo nombre
+            d["spec"] = d["alt"] if d.get("alt") and (d["dup"] or video) else n
     return devs
 
 
@@ -413,11 +418,150 @@ def list_devices():
         video, audio = v4l2_list_cameras(), pulse_list_sources()
         log.info("dispositivos: %d video (V4L2), %d audio (%s)", len(video), len(audio),
                  audio[0]["kind"] if audio else "ninguno")
-        return label_devices(video), label_devices(audio)
+        return label_devices(video, video=True), label_devices(audio)
     txt = _run_ffmpeg(["-list_devices", "true", "-f", "dshow", "-i", "dummy"])
     video, audio = parse_dshow_devices(txt)
     log.info("dispositivos: %d video, %d audio", len(video), len(audio))
-    return label_devices(video), label_devices(audio)
+    return label_devices(video, video=True), label_devices(audio)
+
+
+# ---- (pack 84) enterarse al momento de que se enchufa una cámara ------------------------------
+# Antes solo se miraba al arrancar y con «Refrescar dispositivos». Preguntar a ffmpeg abre los
+# drivers y tarda; lo que se mira aquí es la lista de conexiones que ya tiene Windows (la misma de
+# la que salen los «nombres alternativos»), que cuesta menos de un milisegundo: solo cuando aparece
+# una nueva se le pregunta a ffmpeg.
+KS_CAPTURE = "65e8773d-8f56-11d0-a3b9-00a0c9223196"        # las que captan vídeo o sonido
+
+
+def win_interfaces(guid=KS_CAPTURE):
+    """Las conexiones de esa clase que hay ahora mismo en Windows (en minúsculas), como conjunto."""
+    import ctypes
+    import uuid
+    cm = ctypes.WinDLL("cfgmgr32")
+    g = (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID(guid).bytes_le)
+    for _i in range(5):
+        n = ctypes.c_ulong(0)
+        rc = cm.CM_Get_Device_Interface_List_SizeW(ctypes.byref(n), ctypes.byref(g), None, 0)
+        if rc == 0:
+            buf = ctypes.create_unicode_buffer(max(2, n.value))
+            rc = cm.CM_Get_Device_Interface_ListW(ctypes.byref(g), None, buf, n, 0)
+            if rc == 0:
+                return set(x.lower() for x in buf[:].split("\0") if x)
+        if rc != 0x1A:                                     # (0x1A: ha cambiado entre medias; otra vez)
+            raise OSError("cfgmgr32: {0}".format(rc))
+    return set()
+
+
+def capture_links():
+    """Lo que hay enchufado ahora mismo que capte imagen o sonido: {conexión: sus señas}."""
+    if DEV_OS != "linux":
+        return dict((x, x) for x in win_interfaces())
+    out = {}
+    for path in _v4l2_nodes():                             # (si se desenchufa y vuelve, es otro nodo)
+        try:
+            st = os.stat(path)
+            out[path] = "{0} {1} {2}".format(path, st.st_ino, st.st_mtime_ns)
+        except OSError:
+            pass
+    return out
+
+
+class UsbWatch:
+    """Avisa de lo que se enchufa: en cuanto aparece una conexión nueva, pregunta qué cámaras hay y lo
+    deja en out (deque): {"links", "video", "audio", "modes": {spec: modos}}. Windows puede tardar un poco
+    en dar la cámara después de anunciar la conexión: se vuelve a preguntar un par de veces. Lo que se
+    desenchufa no se avisa: puede ser un corte de un momento, y la cámara se reconecta sola."""
+    EVERY = 0.4                       # (s) cada cuánto se mira
+    AGAIN = (0.0, 0.7, 1.5, 3.0)      # (s) tras aparecer algo, cuándo se pregunta qué cámaras hay
+
+    def __init__(self, out, links=None, listing=None, modes=None):
+        self.out = out
+        self.links, self.listing = links or capture_links, listing or list_devices
+        self.modes = modes or list_camera_modes
+        self.have_modes = lambda spec, alt: True       # ¿ya se saben los modos de esa cámara?
+        self.stop = threading.Event()
+        self.th = threading.Thread(target=self._run, daemon=True, name="UsbWatch")
+
+    def start(self):
+        self.th.start()
+
+    def close(self):
+        self.stop.set()
+
+    def _run(self):
+        try:
+            seen = self.links()
+        except Exception as e:
+            log.info("no se puede vigilar lo que se enchufa: %r", e)
+            return
+        log.info("se vigila lo que se enchufa: %d conexiones de captura", len(seen))
+        fresh, plan = set(), []
+        while not self.stop.wait(self.EVERY):
+            try:
+                now = self.links()
+                new = [k for k, v in now.items() if seen.get(k) != v]
+                gone = [k for k in seen if k not in now]
+                seen = now
+                if gone:
+                    log.info("se ha desenchufado: %s", ", ".join(gone))
+                if new:
+                    log.info("se ha enchufado: %s", ", ".join(new))
+                    fresh |= set(new)
+                    plan = [time.monotonic() + x for x in self.AGAIN]
+                if not plan or time.monotonic() < plan[0]:
+                    continue
+                plan.pop(0)
+                fresh &= set(now)
+                video, audio = self.listing()
+                came = [d for d in video if usb_link_of(d, fresh)]
+                modes = {}
+                for d in came:                         # sus modos, ya: que el mosaico no espere por eso
+                    if not self.have_modes(d["spec"], d.get("alt")):
+                        modes[d["spec"]] = self.modes(d["spec"])
+                self.out.append({"links": set(fresh), "video": video, "audio": audio, "modes": modes})
+                fresh -= set(usb_link_of(d, fresh) for d in came)
+                if not fresh or not plan:              # (ya han salido todas, o no eran cámaras)
+                    fresh, plan = set(), []
+            except Exception:
+                log.error("vigilar lo que se enchufa:\n%s", traceback.format_exc())
+                self.stop.wait(5.0)
+
+
+def usb_link_of(d, links):
+    """De esas conexiones, la de esta cámara, o None."""
+    alt, dev = (d.get("alt") or "").lower(), d.get("dev")
+    return next((x for x in links if x == dev or (not dev and x in alt)), None)
+
+
+def merge_usb(old, found, known):
+    """La lista de cámaras tras enchufar algo. old: las que había; found: las que hay ahora. Las que
+    faltan se quedan en su sitio (puede ser un corte de un momento); si llega una igual a una que
+    falta, es ella en otro puerto USB, y se queda con su nombre. (lista con etiquetas, las que llegan)."""
+    def key(d):
+        return d.get("alt") or d["name"]
+    here = dict((key(d), d) for d in found)
+    out, came, known = [], [], dict(known)
+    missing = [d for d in old if key(d) not in here]
+    for d in old:
+        known[key(d)] = d["label"]
+        out.append(dict(here[key(d)]) if key(d) in here else dict(d, missing=True))
+    olds = set(key(d) for d in old)
+    for d in found:
+        if key(d) in olds:
+            continue
+        d = dict(d)
+        twin = next((m for m in missing if m["name"] == d["name"]), None)
+        if twin is not None:
+            missing.remove(twin)
+            i = next(i for i, x in enumerate(out) if key(x) == key(twin))
+            known.pop(key(twin), None)
+            known[key(d)] = twin["label"]
+            out[i] = d
+        else:
+            out.append(d)
+        came.append(key(d))
+    out = label_devices(out, known, video=True)
+    return out, [d["label"] for d in out if key(d) in came]
 
 
 # ---- (pack 67) Linux: cámaras V4L2 -----------------------------------------------------------
@@ -9706,6 +9850,7 @@ class _HubSource:
         self._arr = deque(maxlen=90)
         self.transit = deque(maxlen=150)   # llegada - captura (s), solo si hay hora de captura
         self.closed = threading.Event()
+        self.again = threading.Event()     # que lo intente ya, sin esperar (ver CamHub.kick)
         self.done = threading.Event()
         self.after = None             # otra fuente del mismo dispositivo que aún se está cerrando
         self.proc = None
@@ -9995,7 +10140,14 @@ class _HubSource:
                 pass
 
     def _retry_wait(self, n):
-        return self.closed.wait(HUB_RETRY_WAITS[min(n, len(HUB_RETRY_WAITS) - 1)])
+        t_end = time.time() + HUB_RETRY_WAITS[min(n, len(HUB_RETRY_WAITS) - 1)]
+        while time.time() < t_end:
+            if self.closed.wait(0.1):
+                return True
+            if self.again.is_set():            # (pack 84) la acaban de enchufar: ya
+                break
+        self.again.clear()
+        return self.closed.is_set()
 
 
 class _DshowSource(_HubSource):
@@ -10833,6 +10985,13 @@ class CamHub:
             src.start()
         return want
 
+    def kick(self, specs):
+        """(pack 84) Las cámaras con esas señas acaban de enchufarse: las que esperaban, que prueben ya."""
+        with self._lk:
+            for src in self.sources.values():
+                if src.spec in specs and src.state != "live":
+                    src.again.set()
+
     def wait_decided(self, srcs, timeout):
         """Espera (poco) a saber si cada cámara de red nueva es otro cam-ui: decide el retraso D."""
         t_end = time.time() + timeout
@@ -11402,6 +11561,7 @@ class CamState:
         c = cfg or {}
         self.label = label
         self.use = bool(c.get("use", False))
+        self.off = bool(c.get("off", False))     # (pack 84) la desmarcaste tú: al enchufarla, no entra sola
         self.h = tk.BooleanVar(value=bool(c.get("h", False)))
         self.v = tk.BooleanVar(value=bool(c.get("v", False)))
         self.rot = tk.StringVar(value="{0}°".format(int(c.get("rot", 0)) % 360))
@@ -11462,7 +11622,7 @@ class CamState:
         return dict((k, _getf(v)) for k, v in self.color.items())
 
     def to_cfg(self):
-        return {"use": self.use, "h": bool(self.h.get()), "v": bool(self.v.get()),
+        return {"use": self.use, "off": self.off, "h": bool(self.h.get()), "v": bool(self.v.get()),
                 "rot": self.rot_deg(), "tile": tile_value(self.tile.get()),
                 "zoom": round(_clampf(_getf(self.zoom, 100), 100, 600, 100), 1),
                 "cx": round(_clampf(_getf(self.cx, 50), 0, 100, 50), 1),
@@ -13612,6 +13772,11 @@ class CamApp:
         self.lan.app = self.phonecam.app_info       # y contestan a la app de Android (pack 76)
         self.phonecam.in_use = self._airplay_in_use
         self._lan_t = 0.0
+        # (pack 84) lo que se enchufa mientras cam-ui está abierto
+        self._usb_q = deque()
+        self._usb_note = ""
+        self.usbwatch = UsbWatch(self._usb_q)
+        self.usbwatch.have_modes = self._usb_have_modes
         try:
             self.lan.start()
         except Exception as e:
@@ -13629,6 +13794,7 @@ class CamApp:
             log.warning("no hay ffmpeg (%s): se ofrece instalarlo", self.eng.ffmpeg)
             root.after(500, self._linux_need_ffmpeg)
         self._refresh_devices(first=True)
+        self.usbwatch.start()
         log.info("init: busqueda de dispositivos lanzada")
         root.protocol("WM_DELETE_WINDOW", self.on_close)
         root.bind("<F5>", lambda e: self.toggle_preview())
@@ -15539,7 +15705,9 @@ class CamApp:
                   ).grid(row=3, column=0, columnspan=2, sticky="w", padx=6, pady=(0, 6))
 
     # ------------------------------------------------------------ dispositivos
-    def _refresh_devices(self, first=False):
+    def _refresh_devices(self, first=False, keep=False):
+        """Mira qué cámaras hay y deja la lista así: las que no estén, se quitan (con keep, las del
+        mosaico se quedan aunque no estén: puede ser un corte de un momento)."""
         self._set_status("Buscando dispositivos…")
 
         def work():
@@ -15550,26 +15718,117 @@ class CamApp:
                 self._set_status("No se pudieron listar los dispositivos: {0}".format(res))
                 return
             known = self._known_alts()
+            old = [d for d in self.vdevs if d["label"] in self.order] if keep else []
+            before = [(l, (self.vdev.get(l) or {}).get("spec")) for l in self.order]
             (self.vdevs, self.adevs), screens = res
-            self.vdevs = label_devices(list(self.vdevs), known)   # cámaras iguales: cada una, su número
+            if keep:
+                self.vdevs = merge_usb([d for d in old if not d.get("net") and not d.get("screen")],
+                                       self.vdevs, known)[0]
+            else:
+                self.vdevs = label_devices(list(self.vdevs), known, video=True)   # iguales: cada una, su número
             if not self.vdevs and DEV_OS == "windows":  # plan B en el hilo principal
                 self.vdevs = label_devices(list_video_pygrabber())
                 log.info("pygrabber: %d camaras", len(self.vdevs))
             self.vdevs = list(self.vdevs) + list(self.net_cams.values()) + list(screens)
             self.vdev = dict((d["label"], d) for d in self.vdevs)
             self.adev = dict((d["label"], d) for d in self.adevs)
-            self._apply_devices(first)
+            self._apply_devices(first, before)
 
         self._bg(work, done)
 
     def _known_alts(self):
-        """{nombre alternativo: etiqueta} de las cámaras USB ya vistas (ver label_devices)."""
-        k = dict((c["alt"], lab) for lab, c in self._cam_mem.items() if c.get("alt"))
+        """{nombre alternativo: etiqueta} de las cámaras USB ya vistas (ver label_devices). Si un
+        puerto ha tenido más de una etiqueta, la última."""
+        k = dict((c["alt"], lab) for lab, c in sorted(self._cam_mem.items(), key=lambda x: x[1].get("seen") or 0)
+                 if c.get("alt"))
         k.update((d["alt"], d["label"]) for d in (self.vdevs or [])
                  if d.get("alt") and not d.get("net") and d.get("label"))
         return k
 
-    def _apply_devices(self, first):
+    def _usb_have_modes(self, spec, alt):
+        """(hilo de UsbWatch) ¿Ya se saben los modos de esa cámara?"""
+        return any(c.get("modes") for c in list(self._cam_mem.values()) if alt and c.get("alt") == alt)
+
+    def _usb_tick(self):
+        """(en _tick) Se ha enchufado algo: la cámara entra sola en el mosaico (grabando, al parar)."""
+        for ev in self._usb_q:
+            if not ev.get("told"):
+                ev["told"] = True
+                self.hub.kick(set(d["spec"] for d in ev["video"] if usb_link_of(d, ev["links"])))
+                here = set(d.get("alt") for d in self.vdevs)
+                new = [d["name"] for d in ev["video"] if d.get("alt") not in here and usb_link_of(d, ev["links"])]
+                if new and self.recording:
+                    self._set_status("«{0}» conectada: entra en el mosaico al parar de grabar.".format(
+                        ", ".join(new)))
+        if self.recording or self.busy or self.editing or getattr(self, "_sync", None) is not None:
+            return
+        while self._usb_q:
+            self._usb_merge(self._usb_q.popleft())
+            if self.busy:
+                return
+
+    def _usb_merge(self, ev):
+        """Pone en la lista las cámaras que acaban de enchufarse y, si no las desmarcaste tú, en el
+        mosaico. Las que faltan se quedan donde estaban: puede ser un corte de un momento."""
+        usb = [d for d in self.vdevs if not d.get("net") and not d.get("screen")]
+        rest = [d for d in self.vdevs if d.get("net") or d.get("screen")]
+        specs = dict((d["label"], d["spec"]) for d in usb)
+        usb, came = merge_usb([d for d in usb if d["label"] in self.order or not d.get("missing")],
+                              ev["video"], self._known_alts())
+        usb = [d for d in usb if not d.get("missing") or d["label"] in self.order]
+        self.vdevs = usb + rest
+        self.vdev = dict((d["label"], d) for d in self.vdevs)
+        known_a = set(d["label"] for d in self.adevs)          # los micros nuevos, a la lista
+        more = [d for d in ev["audio"] if d["label"] not in known_a]
+        if more:
+            self.adevs = list(self.adevs) + more
+            self.adev = dict((d["label"], d) for d in self.adevs)
+            for cb in self.adev_cmbs:
+                cb.config(values=[NO_AUDIO] + [d["label"] for d in self.adevs])
+        joined, left = [], []
+        again = [d["label"] for d in usb if d["label"] in self.order and specs.get(d["label"]) != d["spec"]]
+        for d in usb:
+            lab = d["label"]
+            cs = self.cams.get(lab)
+            if cs is None:
+                cs = self.cams[lab] = CamState(lab, self._cam_mem.get(lab), self._cb)
+            if not cs.modes and ev["modes"].get(d["spec"]):
+                cs.modes, cs.modes_tried = list(ev["modes"][d["spec"]]), True
+                if cs.src is None:              # su forma, ya: que el mosaico no se recoloque dos veces
+                    cs.src = mode_size(pick_auto_mode(cs.modes, self._fps()) or "")
+            if lab in self.order or not usb_link_of(d, ev["links"]):
+                continue
+            if cs.off:
+                left += [lab] if lab in came else []
+                continue
+            cs.use = True
+            self.order.append(lab)
+            joined.append(lab)
+        if self.sel not in self.order:
+            self.sel = self.order[0] if self.order else None
+        if not (came or joined or again or more):
+            return
+        log.info("enchufadas: %s; al mosaico: %s; con otra dirección: %s", came, joined, again)
+        self._fill_tree()
+        if left and not joined:
+            self._set_status("«{0}» conectada. Está sin marcar, como la dejaste: márcala en la lista para verla.".format(
+                ", ".join(left)))
+        if not (joined or again):
+            return
+        self._bind_detail()
+        self._on_change()                       # (coloca, recuerda y dibuja el mapa)
+        names = ", ".join(joined or again)
+        self._usb_note = " «{0}» conectada: {1}.".format(
+            names, "ya está en el mosaico" if joined else "otra vez en su sitio")
+        self._set_status(self._usb_note.strip())
+        if self._restart_job:                   # sin la espera de cuando se tocan los ajustes: ya
+            self.root.after_cancel(self._restart_job)
+            self._restart_job = None
+            self._auto_preview()
+        else:                                   # (en pausa: ya se verá al reanudar)
+            self._usb_note = ""
+
+    def _apply_devices(self, first, before=None):
         cc = self._cam_mem
         for d in self.vdevs:
             lab = d["label"]
@@ -15611,8 +15870,15 @@ class CamApp:
         elif self.order and not self.paused and not self.previewing:
             self._set_status("Iniciando la vista previa…")
             self.root.after(300, self._auto_preview)
+        elif self.previewing and not self.recording and before is not None and \
+                before != [(l, self.vdev[l]["spec"]) for l in self.order]:
+            # (pack 84) han cambiado las del mosaico: antes salían en el mapa, pero no en la imagen, hasta
+            # que algo lo reiniciara
+            self._remember_layout()
+            self._set_status("Aplicando cambios…")
+            self.root.after(50, self._auto_preview)
         else:
-            self._set_status("Listo. Marca al menos una cámara.")
+            self._set_status("Listo." if self.order else "Listo. Marca al menos una cámara.")
 
     def _nodrv(self, lab):
         """¿Esa cámara no tiene driver ni modos de captura (una de red, una pantalla)?"""
@@ -15775,7 +16041,7 @@ class CamApp:
             self.net_cams[label] = {"name": name, "alt": None, "label": label, "spec": url,
                                     "net": True}
             top.destroy()
-            self._refresh_devices()
+            self._refresh_devices(keep=True)
             if editing:
                 self._set_status("Cámara de red «{0}» actualizada.".format(name))
             else:
@@ -15801,7 +16067,7 @@ class CamApp:
         if not messagebox.askokcancel("Quitar cámara de red", "¿Quitar «{0}»?".format(lab)):
             return
         self.net_cams.pop(lab, None)
-        self._refresh_devices()
+        self._refresh_devices(keep=True)
         self._set_status("Cámara de red quitada.")
 
     def _fill_tree(self):
@@ -15821,6 +16087,7 @@ class CamApp:
         if row and col == "#1":
             cs = self.cams[row]
             cs.use = not cs.use
+            cs.off = not cs.use
             if cs.use and row not in self.order:
                 self.order.append(row)
                 self.sel = row
@@ -16730,6 +16997,7 @@ class CamApp:
         if cs is None or self.recording or self.busy or bool(cs.use) == bool(on):
             return
         cs.use = bool(on)
+        cs.off = not cs.use
         if on and lab not in self.order:
             self.order.append(lab)
             self.sel = lab
@@ -20458,8 +20726,9 @@ class CamApp:
     def _resync_note(self):
         """Aviso tras la vista previa mientras el «Ajuste A/V» esté por volver a medir (pack 58,
         ver _make_vars)."""
-        return (" Pulsa «Sincronizar» una vez: el sonido ahora se coloca de otra forma (más "
-                "fiable)." if getattr(self, "_av_reset", None) else "")
+        note, self._usb_note = self._usb_note, ""      # (pack 84) la cámara que se acaba de enchufar
+        return note + (" Pulsa «Sincronizar» una vez: el sonido ahora se coloca de otra forma (más "
+                       "fiable)." if getattr(self, "_av_reset", None) else "")
 
     def _sync_set(self, delays, av):
         """Pone esos «Retardo ms» y ese «Ajuste A/V» (sin reiniciar la vista previa por cada uno)."""
@@ -20597,6 +20866,8 @@ class CamApp:
                     self._phonecam_q.append((name, url))
                     continue
                 self._phonecam_auto_add(name, url)
+            if self._usb_q:
+                self._usb_tick()
             self._sync_tick()
             for _i in range(len(self.phonecam.screen_q)):
                 req = self.phonecam.screen_q.popleft()
@@ -20875,6 +21146,7 @@ class CamApp:
                 self.ipsrv.close()
             except Exception:
                 pass
+            self.usbwatch.close()
             try:
                 self.lan.stop()
             except Exception:
