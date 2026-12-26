@@ -108,7 +108,8 @@ cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para 
   clic para salir), con icono en la bandeja.
 - Botón de pánico (F12) que cierra todos los ffmpeg.
 - Cámara virtual (OBS Studio + `pyvirtualcam`) para usar el mosaico en videollamadas; solo vídeo. Si
-  falta OBS, cam-ui ofrece instalarlo (o registrar su cámara virtual) y luego la activa sola.
+  falta OBS, cam-ui ofrece instalarlo, enseñando lo que lleva la descarga y lo que falta (pack 83), o
+  registrar su cámara virtual, y luego la activa sola.
 - Cámara de red: un móvil por wifi (http/rtsp, p. ej. «IP Webcam» en Android) como una cámara más;
   también vale la «salida en red» de otro PC con cam-ui, para encadenar varios equipos. Los otros
   cam-ui de la misma red con «En la red» encendida aparecen solos en la lista («🖥 nombre del

@@ -297,6 +297,11 @@ try:
     open(os.path.join(wd, "obs-virtualcam-module64.dll"), "w").close()
     prog, params, cwd = camui.obs_vcam_register_cmd(obs)
     assert prog == "cmd.exe" and "regsvr32 /s" in params and "module64.dll" in params, params
+    # desde OBS 33, en otra carpeta
+    wd33 = os.path.join(obs, "core", "win-dshow", "data")
+    os.makedirs(wd33)
+    open(os.path.join(wd33, "virtualcam-install.bat"), "w").close()
+    assert camui.obs_vcam_register_cmd(obs) == (os.path.join(wd33, "virtualcam-install.bat"), "", wd33)
 
     # 4) sigue sin aparecer; y otro error
     reset()

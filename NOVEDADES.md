@@ -1,5 +1,14 @@
 # Novedades de cam-ui
 
+## pack 83 — 2026.12.26
+- **«Instalar OBS Studio» enseña la descarga.** Una barra con los MB que lleva, el porcentaje, la velocidad y lo que
+  falta; después, que está pidiendo permiso y que está instalando.
+  - Se puede cancelar. Si se cancela, se corta la conexión o se dice que no al permiso, lo descargado se guarda y la
+    próxima vez sigue por donde iba.
+  - Lo descarga cam-ui de la página de OBS en GitHub y comprueba que está entero y que lo firma OBS. Antes lo hacía
+    winget, que no decía cuánto llevaba; ahora queda de reserva, y ya no hace falta tenerlo.
+- «Registrar la cámara virtual» funciona también con OBS 33, que la guarda en otra carpeta.
+
 ## pack 82 — 2026.12.26
 - **El sonido de «Sincronizar» lleva la hora dentro: un timecode que se lee al instante.** Idea de Jaime Luis Olguín
   Mesina.

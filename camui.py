@@ -2174,11 +2174,14 @@ VCAM_INSTALL_HELP = ("Hace falta OBS Studio instalado (gratis, obsproject.com): 
                      "cámara virtual, no hay que abrir OBS. Si ya lo tienes y falla, cierra la "
                      "cámara virtual de OBS si la tenías iniciada (solo puede usarla un programa) "
                      "y, si no aparece, ejecuta como administrador "
-                     "«obs-studio\\data\\obs-plugins\\win-dshow\\virtualcam-install.bat».")
+                     "«virtualcam-install.bat», que está dentro de la carpeta de OBS Studio "
+                     "(en «core\\win-dshow\\data» o, antes de OBS 33, en «data\\obs-plugins\\win-dshow»).")
 
 
 # ---- (pack 65) Si falta la cámara virtual de OBS, se ofrece ponerla (en vez de solo decirlo) ----
 OBS_WINGET_ID = "OBSProject.OBSStudio"
+# dónde guarda OBS su cámara virtual: (pack 83) desde OBS 33, en otra carpeta
+OBS_VCAM_DIRS = (("core", "win-dshow", "data"), ("data", "obs-plugins", "win-dshow"))
 OBS_DOWNLOAD_URL = "https://obsproject.com/download"
 
 
@@ -2221,14 +2224,15 @@ def obs_vcam_register_cmd(obs_dir):
     """(programa, parámetros, carpeta) para registrar la cámara virtual de OBS (como
     administrador): su «virtualcam-install.bat» o, si no está, regsvr32 de sus DLL. None si no
     hay nada que ejecutar."""
-    d = os.path.join(obs_dir, "data", "obs-plugins", "win-dshow")
-    bat = os.path.join(d, "virtualcam-install.bat")
-    if os.path.isfile(bat):
-        return bat, "", d
-    dlls = [os.path.join(d, n) for n in ("obs-virtualcam-module64.dll", "obs-virtualcam-module32.dll")
-            if os.path.isfile(os.path.join(d, n))]
-    if dlls:
-        return "cmd.exe", "/c " + " & ".join('regsvr32 /s "{0}"'.format(x) for x in dlls), d
+    for sub in OBS_VCAM_DIRS:
+        d = os.path.join(obs_dir, *sub)
+        bat = os.path.join(d, "virtualcam-install.bat")
+        if os.path.isfile(bat):
+            return bat, "", d
+        dlls = [os.path.join(d, n) for n in ("obs-virtualcam-module64.dll", "obs-virtualcam-module32.dll")
+                if os.path.isfile(os.path.join(d, n))]
+        if dlls:
+            return "cmd.exe", "/c " + " & ".join('regsvr32 /s "{0}"'.format(x) for x in dlls), d
     return None
 
 
