@@ -1,0 +1,21 @@
+# instalar-obs.yml
+# «Instalar OBS Studio» en un Windows de verdad: descarga a la vista, huella, firma, instalación y cámara virtual
+# (tests/win_obs.py). Solo cuando cambia la prueba, o a mano: son casi 200 MB.
+name: Instalar OBS en Windows
+on:
+  push:
+    paths: ["tests/win_obs.py", ".github/workflows/instalar-obs.yml"]
+  workflow_dispatch:
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -q -r requirements.txt cryptography
+      - run: python -u tests/win_obs.py
+        env:
+          PYTHONUTF8: "1"

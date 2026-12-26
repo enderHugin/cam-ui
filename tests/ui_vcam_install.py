@@ -8,16 +8,19 @@ Captura real (pack 64): «No se pudo abrir la cámara virtual. 'obs' backend: OB
 not found! Did you install OBS? 'unitycapture' backend: No camera registered. Did you install any
 camera? Hace falta OBS Studio instalado (gratis, obsproject.com)…», con solo «Aceptar».
 
-1) OBS sin instalar, con winget: «Instalar OBS Studio» (y «Abrir la página de descarga»); al
-   pulsarlo, se instala con winget (id OBSProject.OBSStudio) y, hecho, la cámara virtual se vuelve
-   a abrir sola y queda activa;
-2) sin winget (Windows viejo): «Abrir la página de descarga», que abre obsproject.com en el
-   navegador;
+1) OBS sin instalar: «Instalar OBS Studio» (y «Abrir la página de descarga»); al pulsarlo (pack 83), se
+   descarga a la vista (barra, MB, velocidad y lo que falta; de un servidor de verdad en este PC), se
+   puede cancelar y seguir por donde iba, se pide el permiso, se instala y, hecho, la cámara virtual se
+   vuelve a abrir sola y queda activa. Si se dice que no al permiso, no hay que descargarlo otra vez;
+2) si no se puede mirar la página de OBS, con winget (id OBSProject.OBSStudio), diciendo que así no se
+   ve cuánto lleva; y «Abrir la página de descarga» abre obsproject.com en el navegador;
 3) OBS instalado pero su cámara sin registrar: «Registrar la cámara virtual», que ejecuta su
    virtualcam-install.bat como administrador; hecho, se vuelve a abrir sola;
 4) si después sigue sin aparecer, ya no se ofrece lo mismo otra vez: se dice que se reinicie el PC;
    otro error (p. ej. en uso por OBS), lo que pasa y qué hacer;
 5) si falla al instalar, se dice por qué y se puede volver a intentar."""
+import hashlib
+import http.server
 import os
 import sys
 import json
@@ -84,7 +87,7 @@ WINGET = {"ok": True}
 
 def fake_winget():
     CALLS.append(("winget", camui.OBS_WINGET_ID))
-    time.sleep(0.5)
+    time.sleep(2)
     if WINGET["ok"]:
         FakeVcam.installed = True
         return True, "Instalado correctamente"
@@ -92,10 +95,60 @@ def fake_winget():
 
 
 camui.winget_install_obs = fake_winget
+INSTALLER = os.urandom(1 << 20) * 5
+NET = {"down": False}
+GETS = []
 
 
-def fake_elevated(path, params="", cwd=None, timeout=300):
+class ObsSite(http.server.BaseHTTPRequestHandler):
+    """La página de OBS en GitHub: la última versión y su instalador, que tarda unos segundos en bajar."""
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        if NET["down"]:
+            return self.send_error(403)
+        body, a = INSTALLER, 0
+        if self.path == "/api":
+            name = "OBS-Studio-33.0.1-Windows-x64-Installer.exe"
+            body = json.dumps({"assets": [{
+                "name": name, "size": len(INSTALLER), "digest": "sha256:" + hashlib.sha256(INSTALLER).hexdigest(),
+                "browser_download_url": camui.OBS_RELEASE_FILES + "33.0.1/" + name}]}).encode()
+        else:
+            GETS.append(self.headers.get("Range"))
+            a = int((GETS[-1] or "bytes=0-").split("=")[1][:-1])
+        self.send_response(206 if a else 200)
+        self.send_header("Content-Length", str(len(body) - a))
+        self.end_headers()
+        try:
+            for i in range(a, len(body), 65536):
+                self.wfile.write(body[i:i + 65536])
+                time.sleep(0.04)
+        except OSError:
+            pass
+
+
+site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ObsSite)
+threading.Thread(target=site.serve_forever, daemon=True).start()
+camui.OBS_RELEASE_API = "http://127.0.0.1:{0}/api".format(site.server_port)
+camui.OBS_RELEASE_FILES = "http://127.0.0.1:{0}/".format(site.server_port)
+camui.exe_signature_ok = lambda path: (True, "CN=de mentira")
+OBS_TMP = tempfile.mkdtemp(prefix="obs_tmp_")
+camui.tempfile.gettempdir = lambda: OBS_TMP
+UAC = {"ok": True}
+
+
+def fake_elevated(path, params="", cwd=None, timeout=300, started=None):
     CALLS.append(("runas", os.path.basename(path), cwd))
+    if path.endswith("Installer.exe"):
+        with open(path, "rb") as f:
+            assert f.read() == INSTALLER and params == "/S"
+        time.sleep(0.8)                                         # (la ventana de permiso)
+        if not UAC["ok"]:
+            return False, "no se dio permiso (o no se pudo ejecutar)"
+        started()
+        time.sleep(3)
+        OBS["dir"] = "C:/Program Files/obs-studio"
     FakeVcam.installed = True
     return True, 0
 
@@ -108,7 +161,8 @@ with open(camui.CONFIG, "w", encoding="utf-8") as f:
     json.dump({"version": 3, "fps": 30, "phonecam": {"port": 0}}, f)
 
 root = tk.Tk()
-root.withdraw()
+if not os.environ.get("CAMUI_SHOT"):
+    root.withdraw()
 app = camui.CamApp(root)
 app._tray_asked = True
 app.vcam._module = FakeVcam
@@ -151,7 +205,7 @@ try:
     assert camui.vcam_missing_error(USER_ERR)
     assert not camui.vcam_missing_error("Virtual camera output is already in use")
 
-    # 1) sin OBS, con winget
+    # 1) sin OBS
     reset()
     app.toggle_vcam()
     root.update()
@@ -160,27 +214,67 @@ try:
     assert d["buttons"] == ["Instalar OBS Studio", "Abrir la página de descarga"], d["buttons"]
     assert "no está instalado" in d["text"] and "obs-studio\\data" not in d["text"]
     assert not app.vcam_on
+    says = lambda w: lambda: w in d["prog"].cget("text")
     press("Instalar OBS Studio")
     root.update()
-    assert "Instalando OBS Studio" in d["prog"].cget("text")
     assert all(b.instate(["disabled"]) for b in d["acts"])
+    assert pump(says("MB/s · queda"), 10), d["prog"].cget("text")
+    seen = d["prog"].cget("text")
+    v0 = float(d["bar"].cget("value"))
+    assert "Descargando OBS Studio" in seen and "MB de 5 MB (" in seen and 100 < v0 < 950, (seen, v0)
+    assert d["bar"].winfo_manager() and str(d["bar"].cget("mode")) == "determinate"
+    assert "Descargando OBS Studio… " in app.status.cget("text") and "%" in app.status.cget("text")
+    if os.environ.get("CAMUI_SHOT"):
+        import subprocess
+        subprocess.Popen(["import", "-window", "root", os.environ["CAMUI_SHOT"]])
+    # cancelar: la ventana se queda, y al volver a pulsar sigue por donde iba
+    assert d["close"].cget("text") == "Cancelar"
+    d["close"].invoke()
+    assert pump(says("Cancelado"), 5) and d["top"].winfo_exists() and not d["bar"].winfo_manager()
+    assert d["close"].cget("text") == "Cerrar" and d["close"].instate(["!disabled"]) and CALLS == []
+    assert all(b.instate(["!disabled"]) for b in d["acts"])
+    # ... y sin dar el permiso, se dice, y no se descarga otra vez
+    UAC["ok"] = False
+    press("Instalar OBS Studio")
+    assert pump(says("Windows te pide permiso"), 10), d["prog"].cget("text")
+    assert str(d["bar"].cget("mode")) == "indeterminate" and d["close"].cget("text") == "Cerrar"
+    assert pump(says("no se dio permiso"), 5)
+    assert GETS[0] is None and int(GETS[1][6:-1]) > 500_000 and len(GETS) == 2, GETS
+    UAC["ok"] = True
+    press("Instalar OBS Studio")
+    assert pump(says("Instalando OBS Studio… 1 s"), 10), d["prog"].cget("text")
+    assert pump(lambda: app.vcam_on, 10), app.status.cget("text")
+    assert len(GETS) == 2 and [c[1] for c in CALLS] == ["OBS-Studio-33.0.1-Windows-x64-Installer.exe"] * 2, (GETS, CALLS)
+    assert not d["top"].winfo_exists() and os.listdir(OBS_TMP) == []
+    print("1) sin OBS: «Instalar OBS Studio» lo descarga a la vista («{0}»); se puede cancelar y seguir; pide "
+          "permiso, lo instala y la cámara virtual se vuelve a abrir sola: activa («{1}») OK".format(
+              seen.replace("\n", ": "), app.status.cget("text").strip()))
+
+    # 2) sin poder mirar la página de OBS: winget
+    reset()
+    OBS["dir"] = None
+    NET["down"] = True
+    app.toggle_vcam()
+    root.update()
+    d = dlg()
+    press("Abrir la página de descarga")
+    assert OPENED == [camui.OBS_DOWNLOAD_URL], OPENED
+    press("Instalar OBS Studio")
+    assert pump(says("con winget: así no se puede ver cuánto lleva"), 5), d["prog"].cget("text")
     assert pump(lambda: app.vcam_on, 10), app.status.cget("text")
     assert CALLS == [("winget", "OBSProject.OBSStudio")], CALLS
-    assert not d["top"].winfo_exists()
-    print("1) sin OBS: «Instalar OBS Studio» (o la página de descarga); se instala con winget y la "
-          "cámara virtual se vuelve a abrir sola: activa («{0}») OK".format(app.status.cget("text")))
-
-    # 2) sin winget
+    # ... y si tampoco hay winget, se dice por qué
     reset()
     camui.winget_exe = lambda: None
     app.toggle_vcam()
     root.update()
-    assert dlg()["kind"] == "install" and dlg()["buttons"] == ["Abrir la página de descarga"]
-    press("Abrir la página de descarga")
-    assert OPENED == [camui.OBS_DOWNLOAD_URL], OPENED
-    dlg()["top"].destroy()
+    d = dlg()
+    press("Instalar OBS Studio")
+    assert pump(says("no se puede mirar la página de OBS"), 5), d["prog"].cget("text")
+    d["top"].destroy()
     camui.winget_exe = lambda: "C:/Windows/winget.exe"
-    print("2) sin winget: «Abrir la página de descarga» abre {0} en el navegador OK".format(OPENED[0]))
+    print("2) sin poder mirar la página de OBS, con winget (y lo dice); «Abrir la página de descarga» abre {0} "
+          "OK".format(OPENED[0] if OPENED else camui.OBS_DOWNLOAD_URL))
 
     # 3) OBS instalado, su cámara sin registrar
     reset()
@@ -248,4 +342,5 @@ finally:
         pass
     root.destroy()
     shutil.rmtree(HOME, ignore_errors=True)
+    shutil.rmtree(OBS_TMP, ignore_errors=True)
 print("TODO OK ui_vcam_install")

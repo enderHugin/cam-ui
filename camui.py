@@ -117,7 +117,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2026.12.26"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 82                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 83                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
 UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
@@ -2242,9 +2242,9 @@ def winget_exe():
     return None
 
 
-def run_elevated_wait(path, params="", cwd=None, timeout=300):
+def run_elevated_wait(path, params="", cwd=None, timeout=300, started=None):
     """Ejecuta como administrador (Windows enseña su ventana de permiso) y espera a que acabe.
-    (True, código de salida) o (False, por qué)."""
+    (True, código de salida) o (False, por qué). started(): se llama en cuanto se da el permiso."""
     if sys.platform != "win32":
         return False, "solo en Windows"
     try:
@@ -2267,6 +2267,8 @@ def run_elevated_wait(path, params="", cwd=None, timeout=300):
         sei.lpDirectory, sei.nShow = cwd, 0
         if not ctypes.windll.shell32.ShellExecuteExW(ctypes.byref(sei)):
             return False, "no se dio permiso (o no se pudo ejecutar)"
+        if started:
+            started()
         if not sei.hProcess:
             return True, 0
         ctypes.windll.kernel32.WaitForSingleObject(sei.hProcess, int(timeout * 1000))
@@ -2296,6 +2298,261 @@ def winget_install_obs(timeout=1800):
         return ok, out.strip()[-600:]
     except Exception as e:
         return False, repr(e)
+
+
+# (pack 83) winget descarga OBS (casi 200 MB) sin decir cuánto lleva. Ahora lo descarga cam-ui, de la misma
+# página de OBS en GitHub de donde lo saca winget: así se ve lo que lleva y lo que falta, se puede cancelar, y si
+# se corta sigue por donde iba. winget queda para cuando eso no se pueda.
+OBS_RELEASE_API = "https://api.github.com/repos/obsproject/obs-studio/releases/latest"
+OBS_RELEASE_FILES = "https://github.com/obsproject/obs-studio/releases/download/"
+
+
+class DownloadStopped(Exception):
+    """La paró quien la pidió."""
+
+
+def _web_open(url, headers=None, timeout=20):
+    import urllib.request
+    try:
+        import certifi
+        ctx = ssl.create_default_context(cafile=certifi.where())
+    except Exception:
+        ctx = ssl.create_default_context()
+    req = urllib.request.Request(url, headers=dict({"User-Agent": "cam-ui"}, **(headers or {})))
+    return urllib.request.build_opener(urllib.request.ProxyHandler(),
+                                       urllib.request.HTTPSHandler(context=ctx)).open(req, timeout=timeout)
+
+
+class Progress:
+    """Lo que lleva una descarga, para enseñarlo: la apunta un hilo (add) y la lee la ventana (text). La
+    velocidad es la de los últimos segundos: si la conexión cambia, lo que falta también."""
+    SPAN = 10.0                       # (s) de cuánto rato es la velocidad
+
+    def __init__(self, total=0, clock=time.monotonic):
+        self.total, self.done, self.clock = int(total), 0, clock
+        self._pts = deque([(clock(), 0)])
+        self._lk = threading.Lock()
+
+    def start(self, done, total):
+        """Empieza (o sigue, con «done» ya descargado de antes: eso no cuenta para la velocidad)."""
+        with self._lk:
+            self.done, self.total = int(done), int(total)
+            self._pts = deque([(self.clock(), self.done)])
+
+    def add(self, done):
+        with self._lk:
+            now = self.clock()
+            self.done = int(done)
+            if now - self._pts[-1][0] >= 0.2 or len(self._pts) < 2:
+                self._pts.append((now, self.done))
+            while len(self._pts) > 2 and now - self._pts[1][0] > self.SPAN:
+                self._pts.popleft()
+
+    def fraction(self):
+        return min(1.0, self.done / float(self.total)) if self.total else 0.0
+
+    def rate(self):
+        """Bytes por segundo de los últimos segundos; baja sola si no llega nada. None si aún es pronto."""
+        with self._lk:
+            t0, n0 = self._pts[0]
+            dt = self.clock() - t0
+            return (self.done - n0) / dt if dt >= 1.0 else None
+
+    def stalled(self):
+        """Segundos que hace que no llega nada."""
+        with self._lk:
+            last = next((t for t, n in self._pts if n == self.done), self._pts[-1][0])
+            return self.clock() - last
+
+    def left(self):
+        """Segundos que faltan a esta velocidad, o None si no se sabe."""
+        v = self.rate()
+        return (self.total - self.done) / v if v and v > 1000 and self.total else None
+
+    def text(self):
+        mb = "{0:.0f} MB de {1:.0f} MB ({2:.0f} %)".format(self.done / 1e6, self.total / 1e6,
+                                                          math.floor(100 * self.fraction()))
+        if self.stalled() > 5:
+            return mb + " · no llega nada; si vuelve la conexión, sigue sola"
+        v, left = self.rate(), self.left()
+        if v is None or left is None:
+            return mb + " · calculando lo que falta…"
+        return mb + " · {0} MB/s · {1}".format("{0:.1f}".format(v / 1e6).replace(".", ","), eta_text(left))
+
+
+def eta_text(secs):
+    """«quedan unos 40 s», «quedan unos 3 min»... redondeado, que no baile."""
+    if secs < 5:
+        return "queda muy poco"
+    if secs <= 55:
+        return "quedan unos {0} s".format(int(math.ceil(secs / 5.0) * 5))
+    if secs < 105:
+        return "queda 1 min y medio" if secs >= 75 else "queda 1 min"
+    if secs < 3570:
+        return "quedan unos {0} min".format(int(round(secs / 60.0)))
+    return "quedan unas {0} h".format("{0:.1f}".format(secs / 3600.0).replace(".", ","))
+
+
+def download_file(url, dest, size, sha, prog, stop, patience=60.0):
+    """Descarga url en dest con porcentaje (prog, Progress). Si se corta, sigue por donde iba; si dest ya está
+    entero (de otra vez), no se descarga nada. Se rinde si en «patience» segundos no llega nada. Lo que no
+    coincida en tamaño y huella (sha256) no vale. stop (Event) la para: DownloadStopped, y lo descargado se queda."""
+    part = dest + ".parte"
+
+    def digest(path):
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            for b in iter(lambda: f.read(1 << 20), b""):
+                h.update(b)
+        return h.hexdigest()
+
+    if os.path.isfile(dest) and os.path.getsize(dest) == size and digest(dest) == sha:
+        prog.start(size, size)
+        return dest
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    have = os.path.getsize(part) if os.path.isfile(part) else 0
+    if have > size:
+        os.remove(part)
+        have = 0
+    prog.start(have, size)
+    last, why = time.monotonic(), None
+    while have < size:
+        if stop.is_set():
+            raise DownloadStopped()
+        if time.monotonic() - last > patience:
+            raise ConnectionError("se ha cortado la conexión ({0})".format(why))
+        try:
+            with _web_open(url, {"Range": "bytes={0}-".format(have)} if have else {}) as resp:
+                if have and resp.status != 206:                  # este servidor no sabe seguir: desde el principio
+                    have = 0
+                    prog.start(0, size)
+                with open(part, "ab" if have else "wb") as f:
+                    while have < size:
+                        if stop.is_set():
+                            raise DownloadStopped()
+                        b = resp.read1(1 << 18) if hasattr(resp, "read1") else resp.read(1 << 16)
+                        if not b:
+                            break
+                        try:
+                            f.write(b)
+                        except OSError as e:
+                            raise RuntimeError("no se puede guardar en el disco ({0})".format(e.strerror or e))
+                        have += len(b)
+                        last = time.monotonic()
+                        if have > size:
+                            break
+                        prog.add(have)
+            why = "se cerró antes de acabar"
+        except DownloadStopped:
+            raise
+        except OSError as e:                                     # (URLError, timeout, conexión reiniciada...)
+            why = str(getattr(e, "reason", None) or e)
+            if getattr(e, "code", 0) in (401, 403, 404, 410, 416):
+                if have and e.code == 416:
+                    os.remove(part)
+                raise ConnectionError("el servidor no lo da ({0})".format(e.code))
+        except http.client.HTTPException as e:
+            why = repr(e)
+        if have < size:
+            stop.wait(1.0)
+    if have != size or digest(part) != sha:
+        os.remove(part)
+        raise ValueError("lo descargado no coincide con su huella; inténtalo otra vez")
+    os.replace(part, dest)
+    return dest
+
+
+def obs_installer_info():
+    """El instalador de OBS para este Windows, de su página en GitHub: (nombre, dirección, bytes, sha256)."""
+    if platform_arm():
+        raise ValueError("para Windows en ARM, OBS no publica instalador")
+    with _web_open(OBS_RELEASE_API, {"Accept": "application/vnd.github+json"}) as resp:
+        rel = json.loads(resp.read(4 << 20).decode("utf-8"))
+    for a in rel.get("assets") or []:
+        name, sha = str(a.get("name") or ""), str(a.get("digest") or "")
+        url = str(a.get("browser_download_url") or "")
+        if re.match(r"^OBS-Studio-[\w.\-]+-Windows-x64-Installer\.exe$", name) and \
+                re.match(r"^sha256:[0-9a-fA-F]{64}$", sha) and url.startswith(OBS_RELEASE_FILES):
+            return name, url, int(a["size"]), sha[7:].lower()
+    raise ValueError("no encuentro el instalador en la página de OBS")
+
+
+def platform_arm():
+    """¿Es un Windows en ARM? (Aunque este Python sea de los de Intel: ahí Windows lo disimula.)"""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentProcess.restype = ctypes.c_void_p
+        mine, real = ctypes.c_ushort(0), ctypes.c_ushort(0)
+        k32.IsWow64Process2(ctypes.c_void_p(k32.GetCurrentProcess()), ctypes.byref(mine), ctypes.byref(real))
+        return real.value == 0xAA64
+    except Exception:                                            # (un Windows 10 de antes de 2017: Intel)
+        return False
+
+
+def exe_signature_ok(path):
+    """¿La firma digital de ese programa es buena? (True, quién firma), (False, por qué) o (None, por qué) si
+    no se ha podido mirar."""
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                            "$s = Get-AuthenticodeSignature -LiteralPath $env:CAMUI_EXE; "
+                            "Write-Output ('' + $s.Status + '|' + $s.SignerCertificate.Subject)"],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=90,
+                           env=dict(os.environ, CAMUI_EXE=path), creationflags=CREATE_NO_WINDOW)
+        st, _sep, who = r.stdout.decode("utf-8", "replace").strip().partition("|")
+    except Exception as e:
+        return None, repr(e)
+    if st == "Valid":
+        return True, who
+    return (False if st in ("HashMismatch", "NotSigned", "NotTrusted") else None), st or "sin respuesta"
+
+
+def obs_install(state, stop):
+    """Descarga e instala OBS Studio. (True, texto), (False, por qué) o (None, "") si se canceló. Por dónde va
+    queda en state (dict, lo lee la ventana): phase ("look", "down", "ask", "setup" o "winget") y prog (Progress)."""
+    try:
+        name, url, size, sha = obs_installer_info()
+    except Exception as e:
+        log.info("OBS: no se puede descargar directamente: %r", e)
+        if not winget_exe():
+            return False, "no se puede mirar la página de OBS ({0})".format(getattr(e, "reason", None) or e)
+        state["phase"] = "winget"
+        return winget_install_obs()
+    d = os.path.join(tempfile.gettempdir(), "cam-ui-obs")
+    prog = state["prog"] = Progress(size)
+    state["phase"] = "down"
+    log.info("OBS: descargando %s (%d bytes)", url, size)
+    t0 = time.monotonic()
+    try:
+        exe = download_file(url, os.path.join(d, name), size, sha, prog, stop)
+    except DownloadStopped:
+        log.info("OBS: descarga cancelada en %d de %d", prog.done, size)
+        return None, ""
+    except Exception as e:
+        log.info("OBS: la descarga ha fallado en %d de %d: %r", prog.done, size, e)
+        return False, "{0}. Lo descargado se guarda: al volver a intentarlo sigue por donde iba".format(e)
+    log.info("OBS: descargado en %.0f s", time.monotonic() - t0)
+    good, who = exe_signature_ok(exe)
+    log.info("OBS: firma del instalador: %s %s", good, who)
+    if good is False:
+        shutil.rmtree(d, ignore_errors=True)
+        return False, "el instalador descargado no lleva una firma buena ({0})".format(who)
+    state["phase"] = "ask"
+    if stop.is_set():
+        return None, ""
+
+    def started():
+        state["t0"] = time.monotonic()
+        state["phase"] = "setup"
+    ok, code = run_elevated_wait(exe, "/S", d, timeout=1200, started=started)
+    if not ok:                                                   # (sin permiso: lo descargado se queda para la próxima)
+        return False, code
+    if code != 0 or not obs_install_dir():
+        return False, "el instalador de OBS ha acabado con el código {0}".format(code)
+    shutil.rmtree(d, ignore_errors=True)
+    return True, "instalado {0}".format(name)
 
 
 def vcam_size_label(size):
@@ -14341,6 +14598,8 @@ class CamApp:
                foreground=[("disabled", DIS)],
                selectbackground=[("readonly", PANEL)], selectforeground=[("readonly", FG)])
         st.configure("TScale", background=BG)
+        st.configure("Horizontal.TProgressbar", background=ACC, troughcolor=PANEL, bordercolor=LINE,
+                     lightcolor=ACC, darkcolor=ACC, thickness=10)
         st.configure("Treeview", background=PANEL, fieldbackground=PANEL, foreground=FG,
                      rowheight=24, bordercolor=LINE)
         st.configure("Treeview.Heading", background=PANEL2, foreground=MUTED)
@@ -18303,8 +18562,8 @@ class CamApp:
 
     def _vcam_problem(self, err):
         """(pack 65) No se pudo abrir la cámara virtual: en vez de un mensaje con una dirección
-        que no se puede pulsar, una ventana que ofrece arreglarlo -- instalar OBS Studio (con
-        winget; si no hay, abrir su página de descarga) o, si ya está, registrar su cámara virtual
+        que no se puede pulsar, una ventana que ofrece arreglarlo -- instalar OBS Studio (pack 83:
+        con lo que lleva la descarga y lo que falta) o abrir su página de descarga o, si ya está, registrar su cámara virtual
         (como administrador) -- y, hecho eso, la vuelve a abrir sola."""
         old = getattr(self, "_vcam_dlg", None)
         if old is not None:
@@ -18342,11 +18601,13 @@ class CamApp:
         ttk.Label(frm, text=txt, wraplength=430, justify="left").pack(anchor="w")
         prog = ttk.Label(frm, text="", style="Muted.TLabel", wraplength=430, justify="left")
         prog.pack(anchor="w", pady=(8, 0))
+        bar = ttk.Progressbar(frm, maximum=1000, length=430)
         btns = ttk.Frame(frm)
         btns.pack(fill="x", pady=(12, 0))
         acts = []
 
         res = {}
+        stop = threading.Event()
 
         def busy(msg):
             prog.config(text=msg)
@@ -18373,19 +18634,71 @@ class CamApp:
                 self._set_status("Listo: se vuelve a abrir la cámara virtual…")
                 self.root.after(300, self._vcam_enable)
             else:
-                prog.config(text="No se pudo: {0}".format(msg))
+                bar.stop()
+                bar.pack_forget()
+                close.config(text="Cerrar")
+                close.state(["!disabled"])
+                prog.config(text="Cancelado. Lo descargado se guarda: si vuelves a pulsar, sigue por donde iba."
+                            if ok is None else "No se pudo: {0}".format(msg))
+                if kind == "install":
+                    self._set_status("OBS Studio no se ha instalado.")
                 for b in acts:
                     b.state(["!disabled"])
 
         def install():
-            busy("Instalando OBS Studio… (puede tardar unos minutos; Windows pedirá permiso)")
+            state = {"phase": "look"}
+            stop.clear()
+            busy("Buscando la última versión de OBS Studio…")
             self._set_status("Instalando OBS Studio…")
 
             def run():
-                ok, msg = winget_install_obs()
-                log.info("cámara virtual: instalar OBS con winget: %s %s", ok, msg[-300:])
+                try:
+                    ok, msg = obs_install(state, stop)
+                except Exception as e:
+                    log.error("instalar OBS: %s", traceback.format_exc())
+                    ok, msg = False, repr(e)
+                log.info("cámara virtual: instalar OBS: %s %s", ok, msg[-300:])
                 res["r"] = (ok, msg)
+
+            def spin(on):
+                """La barra: lo que lleva (descarga) o de lado a lado (no se sabe cuánto falta)."""
+                want = "indeterminate" if on else "determinate"
+                if str(bar.cget("mode")) != want:
+                    bar.config(mode=want)
+                    bar.start(50) if on else bar.stop()
+
+            def show(last=None):
+                if not top.winfo_exists() or "r" in res or res.get("on") is not state:
+                    return                                       # (acabó, o esta ya es otra vez)
+                ph = state["phase"]
+                spin(ph != "down")
+                close.config(text="Cancelar" if ph in ("look", "down") else "Cerrar")
+                if ph not in ("look", "down"):
+                    close.state(["!disabled"])
+                if ph == "down":
+                    bar.config(value=1000 * state["prog"].fraction())
+                    prog.config(text="Descargando OBS Studio\n" + state["prog"].text())
+                    pc = int(100 * state["prog"].fraction())
+                    if pc != last:
+                        self._set_status("Descargando OBS Studio… {0} %".format(pc))
+                        last = pc
+                elif ph == "ask":
+                    prog.config(text="Descargado y comprobado. Windows te pide permiso para instalarlo: acéptalo "
+                                     "(si no ves la ventana, mira en la barra de tareas).")
+                elif ph == "setup":
+                    prog.config(text="Instalando OBS Studio… {0} s. Suele tardar menos de un minuto.".format(
+                        int(time.monotonic() - state["t0"])))
+                elif ph == "winget":
+                    prog.config(text="Instalando OBS Studio con winget: así no se puede ver cuánto lleva. Puede "
+                                     "tardar unos minutos y Windows te pedirá permiso.")
+                if ph != last and ph in ("ask", "setup", "winget"):
+                    self._set_status("Instalando OBS Studio…")
+                    last = ph
+                top.after(200, show, last)
+            res["on"] = state
+            bar.pack(fill="x", pady=(8, 0), before=btns)
             threading.Thread(target=run, daemon=True).start()
+            show()
 
         def register():
             busy("Registrando la cámara virtual de OBS… (acepta el permiso de Windows)")
@@ -18398,9 +18711,18 @@ class CamApp:
 
         def web():
             self._open_url(OBS_DOWNLOAD_URL)
-        ttk.Button(btns, text="Cerrar", command=top.destroy).pack(side="right")
+
+        def shut():
+            if str(close.cget("text")) == "Cancelar":            # para la descarga; la ventana se queda
+                stop.set()
+                close.state(["disabled"])
+            else:
+                top.destroy()
+        close = ttk.Button(btns, text="Cerrar", command=shut)
+        close.pack(side="right")
+        top.protocol("WM_DELETE_WINDOW", lambda: (stop.set(), top.destroy()))
         if kind == "install":
-            if winget_exe():
+            if winget_exe() or not platform_arm():
                 acts.append(ttk.Button(btns, text="Instalar OBS Studio", style="Accent.TButton",
                                        command=install))
             acts.append(ttk.Button(btns, text="Abrir la página de descarga", command=web))
@@ -18411,12 +18733,12 @@ class CamApp:
             acts.append(ttk.Button(btns, text="Página de OBS Studio", command=web))
         for b in acts:
             b.pack(side="left", padx=(0, 6))
-        top.bind("<Escape>", lambda e: top.destroy())
+        top.bind("<Escape>", lambda e: shut())
         try:
             _center_over(top, self.root)
         except Exception:
             pass
-        self._vcam_dlg_info = dict(top=top, kind=kind, text=txt, prog=prog,
+        self._vcam_dlg_info = dict(top=top, kind=kind, text=txt, prog=prog, bar=bar, close=close,
                                    buttons=[str(b.cget("text")) for b in acts], acts=acts)
 
     def _vcam_offer_install(self):
