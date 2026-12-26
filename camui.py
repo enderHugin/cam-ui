@@ -2495,18 +2495,20 @@ def platform_arm():
 def exe_signature_ok(path):
     """¿La firma digital de ese programa es buena? (True, quién firma), (False, por qué) o (None, por qué) si
     no se ha podido mirar."""
+    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}    # (la de PowerShell 7 lo estropea)
     try:
         r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
                             "$s = Get-AuthenticodeSignature -LiteralPath $env:CAMUI_EXE; "
                             "Write-Output ('' + $s.Status + '|' + $s.SignerCertificate.Subject)"],
                            stdin=subprocess.DEVNULL, capture_output=True, timeout=90,
-                           env=dict(os.environ, CAMUI_EXE=path), creationflags=CREATE_NO_WINDOW)
+                           env=dict(env, CAMUI_EXE=path), creationflags=CREATE_NO_WINDOW)
         st, _sep, who = r.stdout.decode("utf-8", "replace").strip().partition("|")
     except Exception as e:
         return None, repr(e)
     if st == "Valid":
         return True, who
-    return (False if st in ("HashMismatch", "NotSigned", "NotTrusted") else None), st or "sin respuesta"
+    return (False if st in ("HashMismatch", "NotSigned", "NotTrusted") else None), \
+        st or r.stderr.decode("utf-8", "replace").strip()[:200] or "sin respuesta"
 
 
 def obs_install(state, stop):
@@ -18671,9 +18673,11 @@ class CamApp:
                 if not top.winfo_exists() or "r" in res or res.get("on") is not state:
                     return                                       # (acabó, o esta ya es otra vez)
                 ph = state["phase"]
+                if ph == "down" and state["prog"].fraction() >= 1:
+                    ph = "check"
                 spin(ph != "down")
-                close.config(text="Cancelar" if ph in ("look", "down") else "Cerrar")
-                if ph not in ("look", "down"):
+                close.config(text="Cancelar" if ph in ("look", "down", "check") else "Cerrar")
+                if ph not in ("look", "down", "check"):
                     close.state(["!disabled"])
                 if ph == "down":
                     bar.config(value=1000 * state["prog"].fraction())
@@ -18682,6 +18686,8 @@ class CamApp:
                     if pc != last:
                         self._set_status("Descargando OBS Studio… {0} %".format(pc))
                         last = pc
+                elif ph == "check":
+                    prog.config(text="Descargado. Comprobando que está entero y que es de OBS…")
                 elif ph == "ask":
                     prog.config(text="Descargado y comprobado. Windows te pide permiso para instalarlo: acéptalo "
                                      "(si no ves la ventana, mira en la barra de tareas).")

@@ -1,5 +1,5 @@
 # win_obs.py
-"""Instalar OBS Studio en un Windows de verdad (GitHub Actions, sin ventanas): lo mismo que hace el botón
+"""Instalar OBS Studio en un Windows de verdad (el de GitHub, sin ventanas): lo mismo que hace el botón
 «Instalar OBS Studio» (pack 83). Descarga el instalador de la página de OBS enseñando lo que lleva, comprueba su
 huella y su firma, lo instala sin preguntar y mira que la cámara virtual ha quedado puesta."""
 import os
