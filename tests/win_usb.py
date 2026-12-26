@@ -6,6 +6,7 @@
 3) si está puesta la cámara virtual de OBS (tests/win_obs.py), cam-ui la abre por su nombre alternativo, que es
    como abre ahora todas (antes, solo las repetidas)."""
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -74,9 +75,14 @@ for k in range(2):                                              # se enchufa, se
     assert not out, "lo desenchufado no se avisa"
 w.close()
 
-video, audio = camui.list_devices()
+said = camui._run_ffmpeg(["-list_devices", "true", "-f", "dshow", "-i", "dummy"])
+print("ffmpeg:", camui.FFMPEG, "\n" + said, flush=True)
+# (la de OBS, sin OBS abierto, puede salir como «none»: no dice qué da hasta que se abre)
+video, audio = camui.parse_dshow_devices(re.sub(r"\((none|video)[^)]*\)", "(video)", said))
+video = camui.label_devices(video, video=True)
 print("cámaras:", video, flush=True)
 obs = next((d for d in video if "OBS" in d["name"]), None)
+assert obs or camui.obs_install_dir() is None, "OBS está, pero no su cámara"
 if obs:
     assert obs["spec"] == obs["alt"] and obs["alt"].startswith("@device"), obs
     modes = camui.list_camera_modes(obs["spec"])
