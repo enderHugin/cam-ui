@@ -3,8 +3,8 @@
 
 1) la lista de conexiones de Windows (win_interfaces): se lee, y en menos de unos milisegundos;
 2) algo que se enchufa de verdad: un disco virtual que se conecta y se desconecta. UsbWatch lo ve, y cuándo;
-3) si está puesta la cámara virtual de OBS (tests/win_obs.py), cam-ui la abre por su nombre alternativo, que es
-   como abre ahora todas (antes, solo las repetidas)."""
+3) si está puesta la cámara virtual de OBS (tests/win_obs.py), ffmpeg la encuentra por su nombre alternativo, que
+   es como abre cam-ui ahora todas (antes, solo las repetidas)."""
 import os
 import re
 import subprocess
@@ -85,13 +85,17 @@ obs = next((d for d in video if "OBS" in d["name"]), None)
 assert obs or camui.obs_install_dir() is None, "OBS está, pero no su cámara"
 if obs:
     assert obs["spec"] == obs["alt"] and obs["alt"].startswith("@device"), obs
-    modes = camui.list_camera_modes(obs["spec"])
-    pick = camui.pick_auto_mode(modes, 30)
-    print("modos:", modes[:4], "->", pick)
-    cmd = [camui.FFMPEG, "-hide_banner", "-y"] + camui._dshow_input("video", obs["spec"], pick) + \
-          ["-frames:v", "10", "-f", "null", "-"]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
-    print("\n".join(r.stderr.splitlines()[-8:]))
-    assert r.returncode == 0 and modes, r.stderr[-800:]
-    print("3) la cámara virtual de OBS, abierta por su nombre alternativo OK")
+
+    def attempt(spec):
+        r = subprocess.run([camui.FFMPEG, "-hide_banner", "-y"] + camui._dshow_input("video", spec, None) +
+                           ["-frames:v", "10", "-f", "null", "-"], capture_output=True, text=True, timeout=60)
+        said = re.sub(r"@ \w+", "", r.stderr).replace(spec, "ELLA")
+        print("rc", r.returncode, said[-400:], flush=True)
+        return r.returncode, said
+    by_alt, by_name, wrong = attempt(obs["alt"]), attempt(obs["name"]), attempt(obs["alt"][:-6] + "00000}")
+    # sin OBS abierto, su cámara no da imagen: ffmpeg la encuentra y no puede leerla. Lo que cuenta es que con el
+    # nombre alternativo encuentra la misma que con su nombre, y con uno que no existe, no
+    assert by_alt == by_name and "Could not find video device" not in by_alt[1], (by_alt, by_name)
+    assert "Could not find video device" in wrong[1], wrong
+    print("3) la cámara virtual de OBS: por su nombre alternativo, ffmpeg encuentra la misma que por su nombre OK")
 print("TODO OK win_usb")
