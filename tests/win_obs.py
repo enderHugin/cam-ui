@@ -10,7 +10,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import camui  # noqa: E402
 
-assert sys.platform == "win32"
+if sys.platform != "win32":
+    print("solo en Windows (.github/workflows/instalar-obs.yml): nada que mirar aquí. OK")
+    raise SystemExit
 assert not camui.platform_arm()
 assert camui.obs_install_dir() is None, "OBS ya estaba"
 print("instalador:", camui.obs_installer_info(), flush=True)
