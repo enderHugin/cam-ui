@@ -42,6 +42,13 @@ def diskpart(*lines):
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def mount(on):                                                  # (el «attach» de diskpart se suelta al cerrarse él)
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", "{0}-DiskImage -ImagePath '{1}'".format(
+        "Mount" if on else "Dismount", vhd)], capture_output=True, text=True, timeout=120,
+        env={k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"})
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 diskpart('create vdisk file="{0}" maximum=20 type=fixed'.format(vhd))
 out = deque()
 w = camui.UsbWatch(out, links=lambda: dict((x, x) for x in camui.win_interfaces(DISKS)),
@@ -52,7 +59,7 @@ time.sleep(1.5)
 assert not out
 for k in range(2):                                              # se enchufa, se desenchufa y se vuelve a enchufar
     t0 = time.time()
-    diskpart('select vdisk file="{0}"'.format(vhd), "attach vdisk")
+    mount(True)
     t1 = time.time()
     while not out and time.time() - t0 < 30:
         time.sleep(0.02)
@@ -62,7 +69,7 @@ for k in range(2):                                              # se enchufa, se
     print("2) conectado: visto {0:.1f} s después de acabar de conectarlo (tardó {1:.1f} s) OK".format(
         max(0.0, time.time() - t1), t1 - t0), flush=True)
     time.sleep(1.0)
-    diskpart('select vdisk file="{0}"'.format(vhd), "detach vdisk")
+    mount(False)
     time.sleep(2.0)
     assert not out, "lo desenchufado no se avisa"
 w.close()
