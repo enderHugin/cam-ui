@@ -1,5 +1,19 @@
 # Novedades de cam-ui
 
+## pack 85 — 2027.01.01
+- **cam-ui, listo para la Microsoft Store.** El mismo programa sale de dos maneras: el instalador de siempre y un
+  paquete para la tienda, con todo dentro (Python, ffmpeg y «Duplicar pantalla»). El de la tienda no descarga
+  programas ni se actualiza por su cuenta: eso lo hace Windows.
+- **Tus cosas, en tu carpeta.** En Windows, los ajustes, los móviles permitidos y el registro pasan de la carpeta del
+  programa a la carpeta «cam-ui» de tu usuario. Se trasladan solos la primera vez. Las grabaciones nuevas van a
+  «Vídeos\cam-ui», si no habías elegido otra carpeta; las antiguas se quedan donde están.
+- **La cámara virtual ya no necesita una pieza aparte en Windows.** cam-ui le habla a la de OBS directamente. OBS
+  sigue haciendo falta.
+- Sin ninguna cámara enchufada, con solo la pantalla del PC en el mosaico, la vista previa no arrancaba sola. Arreglado.
+- En Ayuda: «Novedades…», «Privacidad» y «Licencias de lo que lleva dentro».
+- **App de Android 1.6**: preparada para Android 16 y para Google Play. Deja sitio a la hora y a los botones de Android,
+  y añade «Privacidad».
+
 ## pack 84 — 2026.12.26
 - **Enchufar una cámara: entra sola en el mosaico, en un par de segundos.** Antes cam-ui solo miraba qué cámaras
   hay al abrirse y con «Refrescar dispositivos». Ahora se entera al momento, y las demás no se vuelven a abrir.

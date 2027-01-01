@@ -10,6 +10,16 @@ Descarga `cam-ui-instalar.cmd` desde la página del proyecto y ábrelo: no neces
 (prepara el suyo), descarga ffmpeg y crea accesos en el menú Inicio y el escritorio. Para quitarlo, desde
 «Aplicaciones instaladas» de Windows. El instalador lo genera [py-installer](https://github.com/enderHugin/py-installer) a partir de [`py-installer.toml`](py-installer.toml).
 
+Los ajustes, los móviles permitidos, el registro (`camui.log`) y los registros antiguos están en la carpeta `cam-ui` de tu
+usuario (`C:\Users\tu-nombre\cam-ui`); las grabaciones, en `Vídeos\cam-ui`, salvo que elijas otra carpeta (pack 85).
+
+## El paquete de la Microsoft Store
+Es el mismo `camui.py`. Lo que cambia lo decide un archivo `store.txt` a su lado, que solo lleva el paquete: no se
+actualiza solo ni descarga programas (Python, ffmpeg y «Duplicar pantalla» van dentro). `tools/store/hacer_msix.py` lo
+hace y `.github/workflows/store.yml` lo instala en un Windows, lo usa y le pasa el examen de Microsoft; no publica nada.
+Ficha y notas para quien lo revisa: [`tools/store/FICHA.md`](tools/store/FICHA.md). Piezas ajenas y sus licencias:
+[`LICENCIAS.md`](LICENCIAS.md). El de Google Play (`.aab`) sale de `android/construir.sh`.
+
 ## Instalación en Linux (Debian 12, Ubuntu, Mint…)
 Desde la página, «Descargar para Linux» baja [`cam-ui-instalar.desktop`](site/cam-ui-instalar.desktop):
 doble clic sobre él (XFCE pregunta si te fías del lanzador: «lánzalo de todos modos») y se abre una
@@ -109,7 +119,8 @@ cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para 
 - Botón de pánico (F12) que cierra todos los ffmpeg.
 - Una cámara que se enchufa con cam-ui abierto entra sola en el mosaico en un par de segundos (pack 84); si se
   desenchufa, su sitio la espera, por si es un corte de un momento. Grabando, no se toca nada hasta parar.
-- Cámara virtual (OBS Studio + `pyvirtualcam`) para usar el mosaico en videollamadas; solo vídeo. Si
+- Cámara virtual para usar el mosaico en videollamadas; solo vídeo. En Windows, la de OBS Studio, a la que cam-ui le
+  habla directamente (pack 85); en Linux, v4l2loopback con `pyvirtualcam`. Si
   falta OBS, cam-ui ofrece instalarlo, enseñando lo que lleva la descarga y lo que falta (pack 83), o
   registrar su cámara virtual, y luego la activa sola.
 - Cámara de red: un móvil por wifi (http/rtsp, p. ej. «IP Webcam» en Android) como una cámara más;
@@ -236,7 +247,7 @@ display (`xvfb-run -a python3 tests/ui_window_layout.py`), en Windows basta con 
 `tests/unit_hub.py` y `tests/unit_ipout.py` usan el ffmpeg del PATH; con
 `CAMUI_FFMPEGS="ruta1:ruta2"` repiten sus pruebas de ffmpeg con otros (p. ej. un 7 u 8, que se
 comportan distinto que el 6).
-Si algo falla, adjuntar `camui.log` (se crea junto al script). Cada arranque y cada día
+Si algo falla, adjuntar `camui.log` (en Windows, en la carpeta `cam-ui` de tu usuario; en Linux, junto al programa). Cada arranque y cada día
 empiezan uno nuevo; los anteriores quedan en la carpeta `registros`, con el rango de horas y el
 pack en el nombre.
 
