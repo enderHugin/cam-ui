@@ -529,8 +529,12 @@ try:
     hub.sync.set("hecho", "Hecho.")
     time.sleep(3)
     shot("8d_hecho")
-    assert tap("Volver"), texts()
-    assert until(lambda: "Los cam-ui de tu red" in texts(), 20), texts()
+    for _i in range(3):                          # (en el emulador se pierde algún toque: como haría cualquiera)
+        assert tap("Volver"), texts()
+        if until(lambda: "Los cam-ui de tu red" in texts(), 10):
+            break
+        print("   «Volver» no ha hecho nada a la primera")
+    assert "Los cam-ui de tu red" in texts(), texts()
     time.sleep(1)
     print("   volumen: {0}, en la claqueta {1}, después {2}".format(v0, v1, vol()))
     assert v1 > v0 == vol() or v0 == v1 == 0

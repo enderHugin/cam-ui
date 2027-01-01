@@ -10,6 +10,7 @@ $script:mal = 0
 $casa = "$env:USERPROFILE\cam-ui"; $videos = [Environment]::GetFolderPath('MyVideos') + '\cam-ui'
 $antes = "$env:LOCALAPPDATA\Programs\cam-ui"                                    # donde vive el instalado de la web
 Get-Process OneDrive -ErrorAction SilentlyContinue | Stop-Process -Force
+python tools\store\pantalla_grande.py; Start-Sleep 3
 
 '== suelto, sin instalar'
 $env:CAMUI_DATA = "$pwd\datos"
@@ -40,7 +41,7 @@ $pr = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$(
 $pr | ForEach-Object { '  {0,-12} {1}' -f $_.Name, ($_.CommandLine + '').Substring(0, [Math]::Min(150, ($_.CommandLine + '').Length)) }
 Bien ($pr | Where-Object Name -eq 'pythonw.exe') 'el programa sigue abierto'
 Bien ($pr | Where-Object Name -eq 'ffmpeg.exe') 'el ffmpeg de dentro esta en marcha (vista previa de la pantalla)'
-Bien ($pr | Where-Object Name -eq 'uxplay.exe') '«Duplicar pantalla» esta en marcha'
+Bien ($pr | Where-Object Name -eq 'uxplay.exe') 'Duplicar pantalla esta en marcha'
 $txt = Get-Content $log -Raw -Encoding UTF8
 Bien ($txt -match 'de la tienda') 'sabe que es el de la tienda'
 Bien ($txt -match 'ajustes tra') 'trajo los ajustes del instalado de la web'
@@ -54,7 +55,7 @@ $null = $w.AppActivate([int](Get-Process pythonw | Where-Object MainWindowTitle 
 $null = Espera 30 { Get-ChildItem "$videos\*.mp4" -ErrorAction SilentlyContinue }; Start-Sleep 8
 $v = Get-ChildItem "$videos\*.mp4" -ErrorAction SilentlyContinue | Select-Object -First 1
 Bien ($null -ne $v) "grabacion en $videos"
-if ($v) { $r = & "$($p.InstallLocation)\app\bin\ffmpeg.exe" -hide_banner -i $v.FullName -f null - 2>&1 | Out-String; ($r -split "`n" | Select-String 'Duration|Video:|frame=' | Select-Object -Last 4); Bien ($r -match 'Duration: 00:00:(0[6-9]|1\d)') 'se reproduce y dura lo suyo' }
+if ($v) { $r = & "$pwd\paquete\app\bin\ffmpeg.exe" -hide_banner -i $v.FullName -f null - 2>&1 | Out-String; ($r -split "`n" | Select-String 'Duration|Video:|frame=' | Select-Object -Last 4); Bien ($r -match 'Duration: 00:00:(0[6-9]|1\d)') 'se reproduce y dura lo suyo' }
 
 '== arrancar con Windows, desde dentro'
 Dentro "`"$pwd\tools\store\prueba_arranque.py`"" "$env:USERPROFILE\arranque.txt"; $null = Espera 40 { (Test-Path "$env:USERPROFILE\arranque.txt") -and ((Get-Content "$env:USERPROFILE\arranque.txt" -Raw) -match 'FIN') }
@@ -83,11 +84,25 @@ Select-String -Path $log -Pattern 'ERROR|EXCEPCION|Traceback|Permission|denegado
 Bien (-not ((Get-Content $log -Raw -Encoding UTF8) -match 'EXCEPCION|Traceback')) 'sin errores en el registro'
 Copy-Item $log "$pwd\camui-tienda.txt"
 
-'== cerrar, reabrir y desinstalar'
+'== cerrar y reabrir'
 Get-Process pythonw, ffmpeg, uxplay -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
 Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!App"; Start-Sleep 20; Foto 'store-3'
 Bien (Get-Process pythonw -ErrorAction SilentlyContinue) 'se vuelve a abrir'
 Get-Process pythonw, ffmpeg, uxplay -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+
+'== fotos para la ficha'
+$e = Start-Process python -ArgumentList '-u', 'tools\store\escenas.py', "$casa\config.json", '300' -PassThru -WindowStyle Hidden -RedirectStandardOutput escenas.txt
+$null = Espera 90 { (Get-Content escenas.txt -ErrorAction SilentlyContinue) -match 'listas' }
+Get-Process | Where-Object { $_.MainWindowTitle -and $_.ProcessName -notmatch 'explorer' } | ForEach-Object { $null = $w.AppActivate($_.Id); Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait('% n') }
+Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!App"; Start-Sleep 30
+function Ventana { [int](Get-Process pythonw | Where-Object MainWindowTitle | Select-Object -First 1 -ExpandProperty Id) }
+$null = $w.AppActivate((Ventana)); Start-Sleep 1; Foto 'ficha-1'
+[System.Windows.Forms.SendKeys]::SendWait('{F9}'); Start-Sleep 12; Foto 'ficha-2'; [System.Windows.Forms.SendKeys]::SendWait('{F9}'); Start-Sleep 8
+[System.Windows.Forms.SendKeys]::SendWait('{F11}'); Start-Sleep 6; Foto 'ficha-3'; [System.Windows.Forms.SendKeys]::SendWait('{F11}'); Start-Sleep 2
+Get-Process pythonw, ffmpeg, uxplay -ErrorAction SilentlyContinue | Stop-Process -Force; Stop-Process $e -Force -ErrorAction SilentlyContinue; Start-Sleep 3
+Copy-Item $log "$pwd\camui-ficha.txt"
+
+'== desinstalar'
 Remove-AppxPackage $p.PackageFullName
 Bien ((Test-Path "$casa\config.json") -and (Get-ChildItem "$videos\*.mp4" -ErrorAction SilentlyContinue) -and -not (Get-AppxPackage $id.nombre)) 'al desinstalar, los ajustes y las grabaciones se quedan'
 "fallos: $script:mal"; if ($script:mal) { exit 1 }
