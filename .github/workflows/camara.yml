@@ -5,7 +5,7 @@ name: Cámara virtual propia
 on:
   workflow_dispatch:
   push:
-    paths: ["windows/camara/**", "camara.zip", "tests/win_camara.py", ".github/workflows/camara.yml"]
+    paths: ["windows/camara/**", "camara.zip", "tests/win_camara.py", "tests/win_usb.py", ".github/workflows/camara.yml"]
 permissions:
   contents: read
 jobs:
@@ -48,6 +48,11 @@ jobs:
           if (-not $p.WaitForExit(900000)) { $p.Kill(); 'demasiado rato' }
           Get-Content C:\prueba\salida.txt -Encoding UTF8
           if ((Get-Content C:\prueba\salida.txt -Raw -Encoding UTF8) -notmatch 'fallos: 0') { exit 1 }
+      - name: Enchufar (tests/win_usb.py), y ponerla camui.py mismo
+        env: { PYTHONUTF8: '1' }
+        run: |
+          $env:CAMWIN32_FFMPEG = python -c "import imageio_ffmpeg as i; print(i.get_ffmpeg_exe())"
+          python -u tests\win_usb.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
