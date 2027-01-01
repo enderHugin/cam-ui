@@ -81,6 +81,22 @@ jobs:
           if (-not (Test-Path (Join-Path ([Environment]::GetFolderPath('Programs')) 'cam-ui.lnk'))) { throw 'falta el acceso directo' }
           if (-not (Test-Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\cam-ui')) { throw 'falta la entrada en Aplicaciones instaladas' }
           'OK'
+      - name: Abrirlo (con los ajustes de antes del pack 85, junto al programa)
+        shell: pwsh
+        env: { PYTHONUTF8: '1' }
+        run: |
+          $prog = Join-Path $env:LOCALAPPDATA 'Programs\cam-ui'; $casa = "$env:USERPROFILE\cam-ui"
+          python tools\store\prueba_ajustes.py $prog
+          $d = Start-Process "$prog\venv\Scripts\pythonw.exe" -ArgumentList "`"$prog\camui.py`"" -WorkingDirectory $prog -PassThru
+          for ($i = 0; $i -lt 60; $i++) { if ((Test-Path "$casa\camui.log") -and ((Get-Content "$casa\camui.log" -Raw) -match 'dispositivos:')) { break }; Start-Sleep 1 }
+          Start-Sleep 15
+          if ($d.HasExited) { throw 'se ha cerrado' }
+          Get-Process pythonw, ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Content "$casa\camui.log" | Select-String '===|datos en|ajustes tra|dispositivos:|primer fotograma|EXCEPCION'
+          $t = Get-Content "$casa\camui.log" -Raw
+          if ($t -match 'EXCEPCION|Traceback' -or $t -notmatch 'ajustes tra' -or $t -notmatch 'primer fotograma') { Get-Content "$casa\camui.log"; throw 'mal' }
+          if (-not (Test-Path "$casa\config.json") -or -not (Test-Path "$prog\config.json")) { throw 'los ajustes no se han copiado' }
+          'OK'
       - name: Registro (si algo falla)
         if: failure()
         shell: bash
