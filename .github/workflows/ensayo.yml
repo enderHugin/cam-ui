@@ -1,0 +1,56 @@
+name: Ensayo de la actualización (no publica)
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+      CAMUI_NO_LAUNCH: '1'
+      PYI_NO_PAUSE: '1'
+      PRUEBA_WEB: http://127.0.0.1:8765/dl/
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - uses: actions/checkout@v4
+      with:
+        repository: enderHugin/py-installer
+        ref: 1bc06cd8d4e19af1747eb08e122b3902f0ad8d13
+        path: _pyi
+    - name: Instalar el pack anterior, como estaba en la web
+      shell: bash
+      run: 'python -m pip install -q pillow
+
+        git worktree add _viejo "$(python tools/web/prueba_actualizar.py anterior)"
+
+        python _pyi/pyi.py build --app _viejo --base http://127.0.0.1:8765 --out _site
+
+        (cd _site && nohup python -m http.server 8765 --bind 127.0.0.1 > ../http.log 2>&1 &)
+
+        for i in $(seq 1 20); do curl -fsS --max-time 2 http://127.0.0.1:8765/dl/update.json > /dev/null && exit 0; sleep 1; done; exit 1
+
+        '
+    - shell: cmd
+      run: call _site\dl\cam-ui-instalar.cmd
+    - name: El sitio nuevo, en el lugar del viejo
+      shell: bash
+      run: rm -rf _nuevo && git worktree add _limpio HEAD && python _pyi/pyi.py build --app _limpio --base http://127.0.0.1:8765 --out _nuevo && rm -rf _site/* && cp -r _nuevo/* _site/ && python tools/web/prueba_actualizar.py espera
+    - name: Se pone al día solo al abrirlo
+      run: 'python tools\store\prueba_ajustes.py "$env:LOCALAPPDATA\Programs\cam-ui"
+
+        python tools\web\prueba_actualizar.py sola "$env:LOCALAPPDATA\Programs\cam-ui"
+
+        '
+    - name: Otros packs anteriores
+      run: '& "$env:LOCALAPPDATA\Programs\cam-ui\venv\Scripts\python.exe" tools\web\prueba_actualizar.py varias
+
+        '
+'on':
+  push:
+    branches:
+    - ensayo-actualizar
