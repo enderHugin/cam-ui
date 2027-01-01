@@ -14,18 +14,19 @@ Borrador para quien envía las apps a las tiendas (el hilo «Monetizar proyectos
 Todas tus cámaras en un solo vídeo, para grabar o para videollamadas.
 
 ### Descripción
-Para usar cam-ui como cámara en Zoom, Teams y otros programas de videollamadas hace falta OBS Studio, un programa gratuito de otros autores que se instala aparte. Para todo lo demás no hace falta nada más.
-
 cam-ui junta varias cámaras USB, el móvil y la pantalla del PC en un mosaico, con su sonido, y lo graba en un solo vídeo. Coloca y recorta cada cámara arrastrando, y cada combinación recuerda cómo la dejaste.
 
 El móvil sirve de cámara por wifi, sin cables. También puedes enseñar la pantalla de un Android o de un iPhone dentro del vídeo.
 
 Con «Sincronizar», un móvil hace de claqueta: cam-ui mide cuánto se retrasa cada cámara y las pone todas a la vez, también con el sonido.
 
+El mosaico entero sale como una cámara más, «cam-ui», en Zoom, Teams, Meet y otros programas de videollamadas.
+
 La imagen y el sonido se quedan en tus equipos: no hay cuenta ni servidores.
 
 ### Funciones
 - Varias cámaras USB en un mosaico, con encuadre, zoom, giro y color para cada una
+- El mosaico como cámara en tus videollamadas
 - Graba en MP4 o MKV, con sonido izquierdo y derecho
 - El móvil como cámara por wifi
 - Pantalla del PC, de Android y de iPhone o iPad dentro del vídeo
@@ -41,7 +42,7 @@ cam-ui is a desktop app (Python and Tk, all inside the package) that combines se
 
 How to test without a camera: open the app, tick "Pantalla de este PC" (this PC's screen) in the camera list on the left; the preview starts. Press F9 to start recording and F9 again to stop. The video is saved in Videos\cam-ui.
 
-- Dependency on non-integrated software: the optional virtual camera (Salida > Cámara virtual) needs OBS Studio, which the user installs separately from obsproject.com. The app does not download or install it. Everything else works without it. This is stated at the start of the description.
+- Virtual camera (Salida > Cámara virtual, off by default): the app includes its own DirectShow source filter, so video-call apps list a camera called "cam-ui". When the user turns it on, two small DLLs (64 and 32 bit, from the package) are copied to the cam-ui folder of the user's folder and registered for the current user only, without elevation. If the app is uninstalled, the camera removes itself from the list the next time a program tries to open it. No driver is installed.
 - runFullTrust: Win32 desktop app that reads DirectShow cameras and audio devices, captures the screen, writes videos to the user's Videos folder and uses a tray icon and global window handling.
 - webcam and microphone: the cameras and microphones the user ticks are shown and recorded. Nothing is sent to the Internet; there is no server.
 - privateNetworkClientServer and the inbound firewall rules: phones and other PCs on the same network connect to this PC (HTTPS pages served by the app on ports 443 and 8555, AirPlay receiver on 35000-35002, discovery on UDP 8557).

@@ -119,10 +119,10 @@ cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para 
 - Botón de pánico (F12) que cierra todos los ffmpeg.
 - Una cámara que se enchufa con cam-ui abierto entra sola en el mosaico en un par de segundos (pack 84); si se
   desenchufa, su sitio la espera, por si es un corte de un momento. Grabando, no se toca nada hasta parar.
-- Cámara virtual para usar el mosaico en videollamadas; solo vídeo. En Windows, la de OBS Studio, a la que cam-ui le
-  habla directamente (pack 85); en Linux, v4l2loopback con `pyvirtualcam`. Si
-  falta OBS, cam-ui ofrece instalarlo, enseñando lo que lleva la descarga y lo que falta (pack 83), o
-  registrar su cámara virtual, y luego la activa sola.
+- Cámara virtual para usar el mosaico en videollamadas; solo vídeo. Sale como «cam-ui». En Windows es
+  propia (pack 86), sin OBS: un filtro de DirectShow en 64 y 32 bits, en [`windows/camara/`](windows/camara), que va en
+  `camara.zip` y se registra solo para el usuario, sin ser administrador. Si se cambia su código,
+  `python3 windows/camara/empaquetar.py` lo vuelve a montar. En Linux, v4l2loopback con `pyvirtualcam`.
 - Cámara de red: un móvil por wifi (http/rtsp, p. ej. «IP Webcam» en Android) como una cámara más;
   también vale la «salida en red» de otro PC con cam-ui, para encadenar varios equipos. Los otros
   cam-ui de la misma red con «En la red» encendida aparecen solos en la lista («🖥 nombre del
@@ -231,7 +231,8 @@ F5 vista previa · F8 foto · F9 grabar · F11 normal/compacto · F12 pánico ·
 
 ## Estado
 Probado con cámaras simuladas en Linux (Xvfb + ffmpeg). Lo que depende de hardware o de Windows real
-(cámaras DirectShow, bandeja, ventana mini, cámara virtual de OBS) se valida en el equipo del usuario.
+(cámaras DirectShow, bandeja, ventana mini, cámara virtual con Zoom o Teams) se valida en el equipo del usuario.
+La cámara virtual se prueba en Windows de verdad, con Chrome y Edge: `.github/workflows/camara.yml`.
 Pruebas sin hardware: `python tests/unit_modes.py`, `tests/unit_vcam.py`, `tests/unit_netcam.py`,
 `tests/unit_update.py`, `tests/unit_chain.py`, `tests/unit_hub.py`, `tests/unit_awake.py`, `tests/unit_tiles.py`, `tests/unit_logrot.py`, `tests/unit_mjpeg.py`,
 `tests/unit_segments.py`, `tests/unit_sync.py`, `tests/geom_test.py`, `tests/unit_hls.py` (necesitan ffmpeg en el PATH,

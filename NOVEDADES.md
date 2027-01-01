@@ -1,5 +1,16 @@
 # Novedades de cam-ui
 
+## pack 86 — 2027.01.01
+- **cam-ui tiene su propia cámara virtual en Windows. Ya no hace falta OBS Studio.**
+  - En Zoom, Teams, Meet y los demás sale como «cam-ui». **Si usabas «OBS Virtual Camera», elige ahora «cam-ui»**; si el
+    programa ya estaba abierto, ciérralo y vuelve a abrirlo.
+  - La primera vez se pone sola en un segundo: no hay nada que descargar y no pide permiso de administrador.
+  - La pueden usar varios programas a la vez, también los de 32 bits.
+  - Si cam-ui no está enviando, en la videollamada sale un cartel que lo dice, en lugar de una imagen negra o congelada.
+  - Vale para Windows antiguos y nuevos: usa el mismo sistema de cámaras que OBS. Los programas que solo miran el sistema
+    nuevo de Windows, como la app Cámara, tampoco veían la de OBS.
+- Si OBS está instalado y Windows no deja poner la de cam-ui, se sigue usando la de OBS.
+
 ## pack 85 — 2027.01.01
 - **cam-ui, listo para la Microsoft Store.** El mismo programa sale de dos maneras: el instalador de siempre y un
   paquete para la tienda, con todo dentro (Python, ffmpeg y «Duplicar pantalla»). El de la tienda no descarga
