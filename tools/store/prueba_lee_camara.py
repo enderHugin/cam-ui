@@ -1,35 +1,39 @@
 # prueba_lee_camara.py
-"""(probar.ps1) Otro programa abre la cámara virtual, como Zoom o Teams, y mira lo que llega."""
+"""(probar.ps1, pages.yml) Otro programa abre la cámara virtual «cam-ui», como Zoom o Teams, y mira lo que llega: tiene que
+ser el mosaico de cam-ui, que en la prueba es la pantalla de este PC."""
 import ctypes
 import sys
 import time
 
 import cv2
 import numpy as np
+from PIL import ImageGrab
 from pygrabber.dshow_graph import FilterGraph
 
 sys.stdout.reconfigure(encoding="utf-8")
 print("   administrador:", bool(ctypes.windll.shell32.IsUserAnAdmin()))
 names = FilterGraph().get_input_devices()
 print("   cámaras que ven los programas:", names)
-i = next(k for k, n in enumerate(names) if n == "cam-ui")
-c = cv2.VideoCapture(i, cv2.CAP_DSHOW)
+c = cv2.VideoCapture(names.index("cam-ui"), cv2.CAP_DSHOW)
 c.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
 c.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
-ok, bars = False, set()
-t = time.time()
+t, n, best = time.time(), 0, 999
 while time.time() - t < 8:
     got, f = c.read()
-    if not got:
-        time.sleep(0.1)
-        continue
-    h, w = f.shape[:2]
-    left, right = np.median(f[:, w // 8:w // 3], axis=(0, 1)), np.median(f[:, 2 * w // 3:7 * w // 8], axis=(0, 1))
-    if left[2] > 180 and left[0] < 90 and right[0] > 180 and right[2] < 90:
-        ok = True
-        white = np.nonzero(f[:, w // 4, 1] > 120)[0]                 # (en el rojo no hay verde; en la franja clara, sí)
-        if len(white):
-            bars.add(int(white[0]) // 20)
+    n += got
+    if got and n % 20 == 0:
+        # (la pantalla sale dentro de sí misma, y cambia: a tamaño pequeño, y la mejor de varias)
+        s = np.asarray(ImageGrab.grab().convert("RGB"))[..., ::-1]
+        h, w = s.shape[:2]
+        k = min(1280 / w, 720 / h)
+        g = np.zeros((720, 1280, 3), np.uint8)
+        y, x = int(720 - h * k) // 2, int(1280 - w * k) // 2
+        r = cv2.resize(s, (int(w * k), int(h * k)), interpolation=cv2.INTER_AREA)
+        g[y:y + r.shape[0], x:x + r.shape[1]] = r
+        a, b = (cv2.resize(i, (64, 36), interpolation=cv2.INTER_AREA).astype(float) for i in (f, g))
+        best = min(best, float(np.abs(a - b).mean()))
 c.release()
-print("   imagen", (w, h), "izquierda (BGR)", left, "derecha", right, "| franja en", len(bars), "sitios")
-assert ok and len(bars) > 5, "no llega lo que se envía"
+if len(sys.argv) > 1:
+    cv2.imwrite(sys.argv[1], f)
+print("   imagen", f.shape[1::-1], "| {0:.1f} por segundo | diferencia con la pantalla: {1:.1f} de 255".format(n / 8, best))
+assert n > 100 and best < 20, "no llega el mosaico de cam-ui"

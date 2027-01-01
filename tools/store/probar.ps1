@@ -68,20 +68,17 @@ $fw = Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -ErrorAction Sil
 $fw | ForEach-Object { $g = $_ | Get-NetFirewallRule; '  {0} {1} {2} {3}' -f $g.Direction, $g.Action, $g.Profile, $_.Program }
 Bien (@($fw).Count -ge 5) "reglas de entrada puestas por el paquete: $(@($fw).Count)"
 
-'== camara virtual'
+'== camara virtual: la ha puesto y encendido cam-ui al abrirse'
 pip install -q opencv-python-headless pygrabber
-Dentro "`"$pwd\tools\store\prueba_camara.py`"" "$env:USERPROFILE\camara.txt"; Start-Sleep 9
-Get-Content "$env:USERPROFILE\camara.txt" -Encoding UTF8
+Select-String -Path $log -Pattern 'mara virtual' -Encoding UTF8 | Select-Object -First 6 | ForEach-Object { '  ' + $_.Line.Substring(0, [Math]::Min(150, $_.Line.Length)) }
 # como administrador (este Windows lo es siempre) y como un programa normal, que es lo que son Zoom o Chrome
-python tools\store\prueba_lee_camara.py 2>&1 | Out-String
-'{0} -> codigo {1}' -f 'como administrador', $LASTEXITCODE
+python tools\store\prueba_lee_camara.py 2>&1 | ForEach-Object { "$_" }
+"como administrador: codigo $LASTEXITCODE"
 $py = (Get-Command python).Source
-"@echo off`r`ncd /d `"$pwd`"`r`n`"$py`" tools\store\prueba_lee_camara.py > lee.txt 2>&1`r`necho codigo %errorlevel% >> lee.txt" | Out-File lee.cmd -Encoding ascii
+"@echo off`r`ncd /d `"$pwd`"`r`n`"$py`" tools\store\prueba_lee_camara.py camara.png > lee.txt 2>&1`r`necho codigo %errorlevel% >> lee.txt" | Out-File lee.cmd -Encoding ascii
 runas /trustlevel:0x20000 "cmd /c `"$pwd\lee.cmd`""
 $null = Espera 40 { (Get-Content lee.txt -Raw -ErrorAction SilentlyContinue) -match 'codigo \d' }
-Get-Content lee.txt -Encoding UTF8; Bien ((Get-Content lee.txt -Raw) -match 'codigo 0') 'otro programa ve lo que envia el cam-ui del paquete'
-reg query "HKCU\Software\Classes\CLSID\{504E1109-4355-4BA7-A9E6-A6AE39784789}" /s 2>&1 | Out-String
-Start-Sleep 18; Get-Content "$env:USERPROFILE\camara.txt" -Encoding UTF8 | Select-Object -Last 1
+Get-Content lee.txt -Encoding UTF8; Bien ((Get-Content lee.txt -Raw) -match 'codigo 0') 'otro programa ve el mosaico del cam-ui del paquete'
 
 '== donde ha escrito'
 $priv = "$env:LOCALAPPDATA\Packages\$($p.PackageFamilyName)"

@@ -92,6 +92,9 @@ jobs:
           for ($i = 0; $i -lt 60; $i++) { if ((Test-Path "$casa\camui.log") -and ((Get-Content "$casa\camui.log" -Raw) -match 'dispositivos:')) { break }; Start-Sleep 1 }
           Start-Sleep 15
           if ($d.HasExited) { throw 'se ha cerrado' }
+          python -m pip install -q opencv-python-headless pygrabber pillow
+          python tools\store\prueba_lee_camara.py
+          if ($LASTEXITCODE) { Get-Content "$casa\camui.log" | Select-Object -Last 60; throw 'la camara virtual' }
           Get-Process pythonw, ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force
           Get-Content "$casa\camui.log" | Select-String '===|datos en|ajustes tra|dispositivos:|primer fotograma|EXCEPCION'
           $t = Get-Content "$casa\camui.log" -Raw
