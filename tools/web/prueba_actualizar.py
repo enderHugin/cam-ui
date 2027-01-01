@@ -113,8 +113,9 @@ def sola(prog):
             s = f.read()
         with open(p, "w", encoding="utf-8", newline="") as f:
             f.write(s.replace(REAL, WEB))
+    # (sin preguntar aquí si hay otra: al abrirse no lo repetiría hasta pasado un minuto)
     subprocess.run([py, "-c", "import camui; u = camui._upd(); u.set_auto(True); u.set_auto_apply(True); print('antes:', "
-                    "camui.APP_PACK, camui.update_check()['state'])"], env=env, check=True, cwd=prog)
+                    "camui.APP_PACK)"], env=env, check=True, cwd=prog)
     subprocess.Popen([os.path.join(prog, "venv", "Scripts", "pythonw.exe"), os.path.join(prog, "camui.py")], cwd=prog, env=env)
     log, t = os.path.join(casa, "camui.log"), time.time()
     want = "pack {0} ".format(PACK)
