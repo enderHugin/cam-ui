@@ -89,10 +89,11 @@ def varias():
         with open(os.path.join(d, "camui.py"), "rb") as f:
             got = hashlib.sha256(f.read()).hexdigest()
         assert r.returncode == 0 and got == want, (p, r.stdout[-500:], r.stderr[-1500:])
+        cz = "con" if os.path.isfile(os.path.join(d, "camara.zip")) else "sin"       # (si falta, cam-ui se la baja)
         v = subprocess.run([sys.executable, "camui.py", "--version"], cwd=d, capture_output=True, text=True, encoding="utf-8",
                            env=dict(os.environ, PYTHONUTF8="1", CAMUI_DATA=os.path.join(d, "datos"))).stdout.strip()
         assert "pack {0} ".format(PACK) in v, v
-        print("pack {0}: {1}; ahora dice «{2}» OK".format(p, r.stdout.strip().splitlines()[-1], v), flush=True)
+        print("pack {0}: {1}; ahora dice «{2}», {3} camara.zip OK".format(p, r.stdout.strip().splitlines()[-1], v, cz), flush=True)
         shutil.rmtree(d, ignore_errors=True)
 
 
