@@ -2632,8 +2632,15 @@ def _camara_keys():
     return [(b, "Software\\Classes\\CLSID\\" + CAM_CLSID, v) for b, v in ((64, winreg.KEY_WOW64_64KEY), (32, winreg.KEY_WOW64_32KEY))]
 
 
+def _camara_owner():
+    """Lo que dice si este cam-ui sigue instalado: camui.py o, en la tienda, la carpeta del paquete."""
+    if STORE:
+        return os.path.join(os.environ.get("LOCALAPPDATA", ""), "Packages", store_family() or "?")
+    return os.path.abspath(__file__)
+
+
 def camara_ready():
-    """¿Está puesta en este Windows, y es la de esta versión?"""
+    """¿Está puesta en este Windows, es la de esta versión y la ha puesto este cam-ui?"""
     if sys.platform != "win32":
         return False
     import winreg
@@ -2641,9 +2648,11 @@ def camara_ready():
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key + "\\InprocServer32", 0, winreg.KEY_READ | view) as k:
                 p = winreg.QueryValueEx(k, "")[0]
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_READ | view) as k:
+                own = winreg.QueryValueEx(k, "Programa")[0]
         except OSError:
             return False
-        if os.path.normcase(p) != os.path.normcase(camara_dll(bits)) or not os.path.isfile(p):
+        if os.path.normcase(p) != os.path.normcase(camara_dll(bits)) or not os.path.isfile(p) or own != _camara_owner():
             return False
     return True
 
@@ -2667,7 +2676,6 @@ def _camara_zip():
 
 def camara_put():
     """Pone la cámara en Windows, para este usuario. Tarda un segundo: no en el hilo de la ventana. Excepción si no puede."""
-    import winreg
     import zipfile
     if camara_ready():
         return
@@ -2687,13 +2695,12 @@ def camara_put():
         log.info("cámara virtual: registrada la de %d bits: %d", bits, r)
         if r:
             raise RuntimeError("Windows no ha querido registrar la cámara de {0} bits (código {1})".format(bits, r))
-    # con esto, la DLL sabe si cam-ui sigue instalado; si ya no está, se quita ella sola de la lista de cámaras
-    own = os.path.abspath(__file__)
-    if STORE:
-        own = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Packages", store_family() or "?")
-    for _b, key, view in _camara_keys():
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_WRITE | view) as k:
-            winreg.SetValueEx(k, "Programa", 0, winreg.REG_SZ, own)
+    # con esto, la DLL sabe si cam-ui sigue instalado; si ya no está, se quita ella sola de la lista de cámaras. (Con
+    # reg.exe, y no desde aquí: lo que escribe en el registro un programa de la tienda solo lo ve él)
+    for bits, key, _v in _camara_keys():
+        subprocess.run([os.path.join(win, "System32", "reg.exe"), "add", "HKCU\\" + key, "/v", "Programa", "/d", _camara_owner(),
+                        "/f", "/reg:{0}".format(bits)], creationflags=CREATE_NO_WINDOW, timeout=60, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     top = os.path.dirname(here)
     for n in os.listdir(top):                                        # las de versiones anteriores, si nadie las usa
         if n != os.path.basename(here):

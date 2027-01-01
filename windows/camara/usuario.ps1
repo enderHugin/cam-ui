@@ -43,6 +43,14 @@ Di '== cam-ui se cierra de golpe con un programa mirando'
 $q = Start-Process 'C:\prueba\camara\prueba64.exe' -ArgumentList 'cam-ui', '1280', '720', 'YUY2', '8', 'C:\prueba\c.bin' -PassThru -WindowStyle Hidden -RedirectStandardOutput c.txt; $null = $q.Handle
 Start-Sleep 3; Stop-Process $e -Force -ErrorAction SilentlyContinue; $q.WaitForExit(30000) | Out-Null; Di (Get-Content c.txt -Raw -Encoding UTF8).TrimEnd(); Bien ($q.ExitCode -eq 0) 'sigue, con el cartel'
 Get-Content envia.txt, envia-err.txt -Encoding UTF8 | ForEach-Object { Di "  $_" }
+Di '== cam-ui ya no esta instalado: se quita sola'
+foreach ($b in '64', '32') { & "$env:windir\System32\reg.exe" add 'HKCU\Software\Classes\CLSID\{504E1109-4355-4BA7-A9E6-A6AE39784789}' /v Programa /d 'C:\prueba\camui.py' /f "/reg:$b" | Out-Null }
+Haz "C:\prueba\camara\prueba32.exe" @('cam-ui', '0', '0', '-', '1'); Bien ($rc -eq 0) 'instalado: sale'
+Rename-Item C:\prueba\camui.py camui.quitado
+Haz "C:\prueba\camara\prueba32.exe" @('cam-ui'); Bien ($rc -eq 1) 'desinstalado: no se abre'
+foreach ($b in '64', '32') { Haz "C:\prueba\camara\prueba$b.exe" @('cam-ui'); Bien ($rc -eq 2) "y ya no sale en la lista ($b bits)" }
+Rename-Item C:\prueba\camui.quitado camui.py
+foreach ($b in '64', '32') { $r = if ($b -eq '64') { 'System32' } else { 'SysWOW64' }; Start-Process "$env:windir\$r\regsvr32.exe" -ArgumentList '/s', '/n', '/i:user', "C:\prueba\camara\cam-ui-camara$b.dll" -Wait }
 Di '== quitarla'
 foreach ($b in '64', '32') { $r = if ($b -eq '64') { 'System32' } else { 'SysWOW64' }; Start-Process "$env:windir\$r\regsvr32.exe" -ArgumentList '/s', '/u', '/n', '/i:user', "C:\prueba\camara\cam-ui-camara$b.dll" -Wait }
 Haz "C:\prueba\camara\prueba64.exe" @('cam-ui'); Bien ($rc -eq 2) 'ya no sale en la lista'

@@ -115,6 +115,10 @@ Copy-Item $log "$pwd\camui-ficha.txt"
 
 '== desinstalar'
 Remove-AppxPackage $p.PackageFullName
+python -c "from pygrabber.dshow_graph import FilterGraph as G; n = G().get_input_devices(); print('  camaras, recien desinstalado:', n); g = G()
+try: g.add_video_input_device(n.index('cam-ui'))
+except Exception as e: print('  abrirla:', type(e).__name__)
+n = G().get_input_devices(); print('  despues:', n); raise SystemExit(len(n))"; Bien ($LASTEXITCODE -eq 0) 'la camara virtual se quita sola al desinstalar'
 Bien ((Test-Path "$casa\config.json") -and (Get-ChildItem "$videos\*.mp4" -ErrorAction SilentlyContinue) -and -not (Get-AppxPackage $id.nombre)) 'al desinstalar, los ajustes y las grabaciones se quedan'
 "fallos: $script:mal"; if ($script:mal) { exit 1 }
 exit 0
