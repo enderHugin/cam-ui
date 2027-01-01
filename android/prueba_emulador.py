@@ -710,7 +710,8 @@ try:
     assert not any("actualic" in w.lower() or "actualiz" in w.lower() for w in t), t
     dump = adb("shell", "dumpsys", "package", PKG)
     assert "REQUEST_INSTALL_PACKAGES" not in dump and "UPDATE_PACKAGES" not in dump, dump[:3000]
-    assert "JOB #" not in adb("shell", "dumpsys", "jobscheduler", PKG), "ha dejado algo programado"
+    jobs = [w for w in adb("shell", "dumpsys", "jobscheduler").splitlines() if w.strip().startswith("JOB #") and PKG in w]
+    assert not jobs, ("ha dejado algo programado", jobs)
     print("11) la de Google Play: comparte, y no lleva nada para actualizarse por su cuenta OK")
     print("TODO OK prueba_emulador")
 finally:

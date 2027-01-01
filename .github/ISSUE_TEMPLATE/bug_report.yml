@@ -30,7 +30,7 @@ body:
     attributes:
       label: Registro (camui.log)
       description: >-
-        El archivo camui.log está junto a camui.py (botón «Registro»). Pega las últimas líneas
+        El archivo camui.log se abre con «Herramientas → Ver el registro». En Windows está en la carpeta cam-ui de tu usuario. Pega las últimas líneas
         o arrastra el archivo aquí. Si es un problema de resolución o fps, añade también el
         informe de «Probar modos» (pestaña Encuadre).
       render: text
