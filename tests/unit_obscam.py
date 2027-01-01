@@ -1,6 +1,6 @@
 # unit_obscam.py
 """La cámara virtual de OBS, escrita por cam-ui directamente (ObsCam, pack 85): lo que queda en la memoria compartida.
-En un Windows de verdad, con OBS y leyendo la cámara, tests/win_obs.py."""
+(pack 86) Es la reserva: la de cam-ui, en unit_camara.py."""
 import os
 import struct
 import sys
@@ -82,7 +82,4 @@ assert v.sent == 3 and n == 3 and Mod.mem[at + 32] == 33 and Mod.mem[at + 32 + W
 s.close()
 v.close()
 print("2) VirtualCam pide NV12 a ffmpeg (la mitad de datos que antes) y entrega cada imagen entera OK")
-for e, miss in (("OBS Virtual Camera not found: did you install OBS?", True),
-                ("la cámara virtual de OBS está en uso (in use): solo puede usarla un programa a la vez", False)):
-    assert camui.vcam_missing_error(RuntimeError(e)) is miss
 print("TODO OK unit_obscam")

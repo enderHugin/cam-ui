@@ -506,6 +506,8 @@ def list_devices():
         return label_devices(video, video=True), label_devices(audio)
     txt = _run_ffmpeg(["-list_devices", "true", "-f", "dshow", "-i", "dummy"])
     video, audio = parse_dshow_devices(txt)
+    # (pack 86) la cámara virtual de cam-ui no es una cámara que mirar: sería verse a sí mismo
+    video = [d for d in video if CAM_CLSID.lower() not in (d.get("alt") or "").lower()]
     log.info("dispositivos: %d video, %d audio", len(video), len(audio))
     return label_devices(video, video=True), label_devices(audio)
 
@@ -1043,7 +1045,7 @@ def list_video_pygrabber():
     """Plan B (COM): llamar SOLO desde el hilo principal."""
     try:
         from pygrabber.dshow_graph import FilterGraph
-        return [{"name": n, "alt": None} for n in FilterGraph().get_input_devices()]
+        return [{"name": n, "alt": None} for n in FilterGraph().get_input_devices() if n != CamuiCam.device]
     except ImportError:
         return []                               # (el de la tienda no lo lleva: se fía de ffmpeg)
     except Exception as e:
