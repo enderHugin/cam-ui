@@ -254,6 +254,7 @@ try:
     b.save(os.path.join(OUT, "2_llega.png"))
     assert abs(a.width / a.height - b.width / b.height) < 0.02 and like(a, b) < 12, (a.size, b.size, like(a, b))
     n0, t0 = hub.latest(s2)[1], time.time()
+    sdk < 29 or until(lambda: hub._sessions[s2].get("audio") is not None, 20)     # (en el emulador a veces tarda)
     snd = hub._sessions[s2].get("audio")
     assert sdk < 29 or snd is not None, "sin sonido"
     print("2) llega lo que se ve en la pantalla ({0}x{1}; diferencia {2:.1f}){3} OK".format(
