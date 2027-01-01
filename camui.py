@@ -2887,6 +2887,68 @@ class ObsCam:
             m.close()
 
 
+CAM_MAP = "cam-ui-camara"           # la memoria compartida de la cámara propia (ver windows/camara/camara.cpp)
+CAM_CLSID = "{504E1109-4355-4BA7-A9E6-A6AE39784789}"
+_CAM_HEAD = "<8IQ"                  # magia, ancho, alto, fps*100, cuántos, estado, hueco, pid, hora del último
+
+
+def _tick_ms():
+    """Los milisegundos que lleva encendido el PC (GetTickCount64, el mismo reloj que mira la cámara)."""
+    if os.name != "nt":
+        return int(time.monotonic() * 1000)
+    import ctypes
+    f = ctypes.windll.kernel32.GetTickCount64
+    f.restype = ctypes.c_uint64
+    return f()
+
+
+class CamuiCam:
+    """(pack 86) La cámara virtual propia de cam-ui en Windows, con lo que VirtualCam usa de una cámara de pyvirtualcam.
+    Lo que ve Zoom es una DLL (windows/camara); aquí se deja cada imagen en memoria compartida, que es donde la busca."""
+    device = "cam-ui"
+    PixelFormat = ObsCam.PixelFormat
+    FORMATS = ObsCam.FORMATS
+    _vez = 0
+
+    def __init__(self, width, height, fps, fmt=None, _open=None):
+        w, h = int(width), int(height)
+        if w % 2 or h % 2:
+            raise RuntimeError("el tamaño de la cámara virtual tiene que ser par")
+        if _open is None:
+            import mmap
+            _open = lambda name, size: mmap.mmap(-1, size, tagname=name)     # noqa: E731
+        self._head = None
+        head = _open(CAM_MAP, 4096)
+        magic, _w, _h, _f, _n, state, _s, pid, beat = struct.unpack_from(_CAM_HEAD, head, 0)
+        if magic == 0x31495543 and state == 1 and pid != os.getpid() and 0 <= _tick_ms() - beat < 3000:
+            head.close()
+            raise RuntimeError("la cámara virtual está en uso (in use): ya envía a ella otro cam-ui de este PC")
+        CamuiCam._vez += 1
+        name = "{0}-{1}-{2}".format(CAM_MAP, os.getpid(), CamuiCam._vez)
+        self._one = (w * h * 3 // 2 + 4095) // 4096 * 4096
+        self._data = _open(name, 3 * self._one)
+        struct.pack_into("<I", head, 20, 0)
+        head[40:168] = name.encode("utf-16-le").ljust(128, b"\0")
+        struct.pack_into(_CAM_HEAD, head, 0, 0x31495543, w, h, int(round(float(fps) * 100)), 0, 1, self._one, os.getpid(), _tick_ms())
+        self._head, self._n = head, 0
+
+    def send(self, frame):
+        """frame: NV12 (alto × 1,5 filas de «ancho» bytes)."""
+        data = frame.tobytes() if hasattr(frame, "tobytes") else bytes(frame)
+        n = self._n = (self._n + 1) & 0x7fffffff or 1
+        at = n % 3 * self._one
+        self._data[at:at + len(data)] = data
+        struct.pack_into("<Q", self._head, 32, _tick_ms())
+        struct.pack_into("<I", self._head, 16, n)              # lo último: con esto la cámara sabe que hay otra
+
+    def close(self):
+        head, self._head = self._head, None
+        if head is not None:
+            struct.pack_into("<I", head, 20, 0)
+            head.close()
+            self._data.close()
+
+
 class _ObsCamModule:
     """ObsCam con la forma del módulo pyvirtualcam."""
     PixelFormat, FORMATS = ObsCam.PixelFormat, ObsCam.FORMATS
