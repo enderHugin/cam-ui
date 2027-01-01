@@ -32,8 +32,8 @@ INTERFAZ
   * Detecta cámaras duplicadas (mismo nombre) usando el nombre alternativo de DirectShow.
 CÁMARA VIRTUAL (opcional)
   * El mosaico se ofrece como cámara a Teams / Zoom / Meet: ffmpeg lo envía por un socket
-    local y cam-ui lo pasa a la cámara virtual de OBS Studio (hay que tener OBS instalado; en
-    Linux, v4l2loopback y pyvirtualcam). Solo vídeo.
+    local y cam-ui lo pasa a su propia cámara virtual, «cam-ui» (en Linux, con
+    v4l2loopback y pyvirtualcam). Solo vídeo.
 
 Uso:  python camui.py  |  pythonw camui.py  |  python camui.py list  |  python camui.py multi -h
 """
@@ -193,7 +193,7 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
 APP_VERSION = "2027.01.01"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 85                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_PACK = 86                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
 PRIVACY_URL = "https://enderhugin.github.io/cam-ui/privacidad/"
 LICENSES_URL = "https://github.com/enderHugin/cam-ui/blob/main/LICENCIAS.md"
@@ -2393,88 +2393,12 @@ def remux_recording(src, dst, ffmpeg=None):
 
 
 # =====================================================================
-#  Cámara virtual (para videollamadas): ffmpeg -> socket local -> cámara de OBS (ObsCam)
+#  Cámara virtual (para videollamadas): ffmpeg -> socket local -> la cámara «cam-ui» (CamuiCam)
 # =====================================================================
 VCAM_SIZES = (("1280×720  (recomendado)", (1280, 720)), ("1920×1080", (1920, 1080)),
               ("854×480", (854, 480)))
 # formatos que se prueban, en orden: (nombre en pyvirtualcam, pix_fmt de ffmpeg, bytes por píxel).
-# RGB es el de por defecto de pyvirtualcam y el que admite el backend de OBS; RGBA lo rechaza
-# con «Unsupported image format», así que va el último (Unity Capture sí lo admite).
 VCAM_FORMATS = (("RGB", "rgb24", 3), ("BGR", "bgr24", 3), ("RGBA", "rgba", 4))
-VCAM_INSTALL_HELP = ("Hace falta OBS Studio instalado (gratis, obsproject.com): se usa su "
-                     "cámara virtual, no hay que abrir OBS. Si ya lo tienes y falla, cierra la "
-                     "cámara virtual de OBS si la tenías iniciada (solo puede usarla un programa) "
-                     "y, si no aparece, ejecuta como administrador "
-                     "«virtualcam-install.bat», que está dentro de la carpeta de OBS Studio "
-                     "(en «core\\win-dshow\\data» o, antes de OBS 33, en «data\\obs-plugins\\win-dshow»).")
-
-
-# ---- (pack 65) Si falta la cámara virtual de OBS, se ofrece ponerla (en vez de solo decirlo) ----
-OBS_WINGET_ID = "OBSProject.OBSStudio"
-# dónde guarda OBS su cámara virtual: (pack 83) desde OBS 33, en otra carpeta
-OBS_VCAM_DIRS = (("core", "win-dshow", "data"), ("data", "obs-plugins", "win-dshow"))
-OBS_DOWNLOAD_URL = "https://obsproject.com/download"
-
-
-def vcam_missing_error(err):
-    """¿Ese error de pyvirtualcam es «no hay cámara virtual» (OBS sin instalar, o su cámara sin
-    registrar), y no otra cosa (en uso, formato...)?"""
-    t = str(err).lower()
-    return ("not found" in t or "no camera registered" in t or "did you install" in t) and \
-        "in use" not in t
-
-
-def obs_install_dir():
-    """La carpeta de OBS Studio en este PC (Windows), o None."""
-    if sys.platform != "win32":
-        return None
-    cands = []
-    try:
-        import winreg
-        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
-            for view in (getattr(winreg, "KEY_WOW64_64KEY", 0), getattr(winreg, "KEY_WOW64_32KEY", 0)):
-                try:
-                    with winreg.OpenKey(root, r"SOFTWARE\OBS Studio", 0, winreg.KEY_READ | view) as k:
-                        v, _t = winreg.QueryValueEx(k, "")
-                        if v:
-                            cands.append(v)
-                except OSError:
-                    pass
-    except ImportError:
-        pass
-    for env in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
-        if os.environ.get(env):
-            cands.append(os.path.join(os.environ[env], "obs-studio"))
-    for c in cands:
-        if os.path.isfile(os.path.join(c, "bin", "64bit", "obs64.exe")):
-            return c
-    return None
-
-
-def obs_vcam_register_cmd(obs_dir):
-    """(programa, parámetros, carpeta) para registrar la cámara virtual de OBS (como
-    administrador): su «virtualcam-install.bat» o, si no está, regsvr32 de sus DLL. None si no
-    hay nada que ejecutar."""
-    for sub in OBS_VCAM_DIRS:
-        d = os.path.join(obs_dir, *sub)
-        bat = os.path.join(d, "virtualcam-install.bat")
-        if os.path.isfile(bat):
-            return bat, "", d
-        dlls = [os.path.join(d, n) for n in ("obs-virtualcam-module64.dll", "obs-virtualcam-module32.dll")
-                if os.path.isfile(os.path.join(d, n))]
-        if dlls:
-            return "cmd.exe", "/c " + " & ".join('regsvr32 /s "{0}"'.format(x) for x in dlls), d
-    return None
-
-
-def winget_exe():
-    w = shutil.which("winget")
-    if w:
-        return w
-    la = os.environ.get("LOCALAPPDATA")
-    if la and os.path.isfile(os.path.join(la, "Microsoft", "WindowsApps", "winget.exe")):
-        return os.path.join(la, "Microsoft", "WindowsApps", "winget.exe")
-    return None
 
 
 def run_elevated_wait(path, params="", cwd=None, timeout=300, started=None):
@@ -2515,283 +2439,6 @@ def run_elevated_wait(path, params="", cwd=None, timeout=300, started=None):
         return False, repr(e)
 
 
-def winget_install_obs(timeout=1800):
-    """Instala OBS Studio con winget (Windows pide permiso). (True, texto) o (False, por qué)."""
-    w = winget_exe()
-    if not w:
-        return False, "winget no está en este Windows"
-    try:
-        r = subprocess.run([w, "install", "-e", "--id", OBS_WINGET_ID, "--silent",
-                            "--accept-package-agreements", "--accept-source-agreements"],
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout,
-                           creationflags=CREATE_NO_WINDOW)
-        out = (r.stdout or b"").decode("utf-8", "replace") + (r.stderr or b"").decode("utf-8", "replace")
-        # 0: instalado; 0x8A150061: ya estaba; 0x8A15002B: ya estaba y al día (Windows puede
-        # dar el código con o sin signo)
-        codes = (0x8A150061, 0x8A15002B)
-        ok = r.returncode == 0 or r.returncode in codes or (r.returncode + (1 << 32)) in codes
-        return ok, out.strip()[-600:]
-    except Exception as e:
-        return False, repr(e)
-
-
-# (pack 83) winget descarga OBS (casi 200 MB) sin decir cuánto lleva. Ahora lo descarga cam-ui, de la misma
-# página de OBS en GitHub de donde lo saca winget: así se ve lo que lleva y lo que falta, se puede cancelar, y si
-# se corta sigue por donde iba. winget queda para cuando eso no se pueda.
-OBS_RELEASE_API = "https://api.github.com/repos/obsproject/obs-studio/releases/latest"
-OBS_RELEASE_FILES = "https://github.com/obsproject/obs-studio/releases/download/"
-
-
-class DownloadStopped(Exception):
-    """La paró quien la pidió."""
-
-
-def _web_open(url, headers=None, timeout=20):
-    import urllib.request
-    try:
-        import certifi
-        ctx = ssl.create_default_context(cafile=certifi.where())
-    except Exception:
-        ctx = ssl.create_default_context()
-    req = urllib.request.Request(url, headers=dict({"User-Agent": "cam-ui"}, **(headers or {})))
-    return urllib.request.build_opener(urllib.request.ProxyHandler(),
-                                       urllib.request.HTTPSHandler(context=ctx)).open(req, timeout=timeout)
-
-
-class Progress:
-    """Lo que lleva una descarga, para enseñarlo: la apunta un hilo (add) y la lee la ventana (text). La
-    velocidad es la de los últimos segundos: si la conexión cambia, lo que falta también."""
-    SPAN = 10.0                       # (s) de cuánto rato es la velocidad
-
-    def __init__(self, total=0, clock=time.monotonic):
-        self.total, self.done, self.clock = int(total), 0, clock
-        self._pts = deque([(clock(), 0)])
-        self._lk = threading.Lock()
-
-    def start(self, done, total):
-        """Empieza (o sigue, con «done» ya descargado de antes: eso no cuenta para la velocidad)."""
-        with self._lk:
-            self.done, self.total = int(done), int(total)
-            self._pts = deque([(self.clock(), self.done)])
-
-    def add(self, done):
-        with self._lk:
-            now = self.clock()
-            self.done = int(done)
-            if now - self._pts[-1][0] >= 0.2 or len(self._pts) < 2:
-                self._pts.append((now, self.done))
-            while len(self._pts) > 2 and now - self._pts[1][0] > self.SPAN:
-                self._pts.popleft()
-
-    def fraction(self):
-        return min(1.0, self.done / float(self.total)) if self.total else 0.0
-
-    def rate(self):
-        """Bytes por segundo de los últimos segundos; baja sola si no llega nada. None si aún es pronto."""
-        with self._lk:
-            t0, n0 = self._pts[0]
-            dt = self.clock() - t0
-            return (self.done - n0) / dt if dt >= 1.0 else None
-
-    def stalled(self):
-        """Segundos que hace que no llega nada."""
-        with self._lk:
-            last = next((t for t, n in self._pts if n == self.done), self._pts[-1][0])
-            return self.clock() - last
-
-    def left(self):
-        """Segundos que faltan a esta velocidad, o None si no se sabe."""
-        v = self.rate()
-        return (self.total - self.done) / v if v and v > 1000 and self.total else None
-
-    def text(self):
-        mb = "{0:.0f} MB de {1:.0f} MB ({2:.0f} %)".format(self.done / 1e6, self.total / 1e6,
-                                                          math.floor(100 * self.fraction()))
-        if self.stalled() > 5:
-            return mb + " · no llega nada; si vuelve la conexión, sigue sola"
-        v, left = self.rate(), self.left()
-        if v is None or left is None:
-            return mb + " · calculando lo que falta…"
-        return mb + " · {0} MB/s · {1}".format("{0:.1f}".format(v / 1e6).replace(".", ","), eta_text(left))
-
-
-def eta_text(secs):
-    """«quedan unos 40 s», «quedan unos 3 min»... redondeado, que no baile."""
-    if secs < 5:
-        return "queda muy poco"
-    if secs <= 55:
-        return "quedan unos {0} s".format(int(math.ceil(secs / 5.0) * 5))
-    if secs < 105:
-        return "queda 1 min y medio" if secs >= 75 else "queda 1 min"
-    if secs < 3570:
-        return "quedan unos {0} min".format(int(round(secs / 60.0)))
-    return "quedan unas {0} h".format("{0:.1f}".format(secs / 3600.0).replace(".", ","))
-
-
-def download_file(url, dest, size, sha, prog, stop, patience=60.0):
-    """Descarga url en dest con porcentaje (prog, Progress). Si se corta, sigue por donde iba; si dest ya está
-    entero (de otra vez), no se descarga nada. Se rinde si en «patience» segundos no llega nada. Lo que no
-    coincida en tamaño y huella (sha256) no vale. stop (Event) la para: DownloadStopped, y lo descargado se queda."""
-    part = dest + ".parte"
-
-    def digest(path):
-        h = hashlib.sha256()
-        with open(path, "rb") as f:
-            for b in iter(lambda: f.read(1 << 20), b""):
-                h.update(b)
-        return h.hexdigest()
-
-    if os.path.isfile(dest) and os.path.getsize(dest) == size and digest(dest) == sha:
-        prog.start(size, size)
-        return dest
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    have = os.path.getsize(part) if os.path.isfile(part) else 0
-    if have > size:
-        os.remove(part)
-        have = 0
-    prog.start(have, size)
-    last, why = time.monotonic(), None
-    while have < size:
-        if stop.is_set():
-            raise DownloadStopped()
-        if time.monotonic() - last > patience:
-            raise ConnectionError("se ha cortado la conexión ({0})".format(why))
-        try:
-            with _web_open(url, {"Range": "bytes={0}-".format(have)} if have else {}) as resp:
-                if have and resp.status != 206:                  # este servidor no sabe seguir: desde el principio
-                    have = 0
-                    prog.start(0, size)
-                with open(part, "ab" if have else "wb") as f:
-                    while have < size:
-                        if stop.is_set():
-                            raise DownloadStopped()
-                        b = resp.read1(1 << 18) if hasattr(resp, "read1") else resp.read(1 << 16)
-                        if not b:
-                            break
-                        try:
-                            f.write(b)
-                        except OSError as e:
-                            raise RuntimeError("no se puede guardar en el disco ({0})".format(e.strerror or e))
-                        have += len(b)
-                        last = time.monotonic()
-                        if have > size:
-                            break
-                        prog.add(have)
-            why = "se cerró antes de acabar"
-        except DownloadStopped:
-            raise
-        except OSError as e:                                     # (URLError, timeout, conexión reiniciada...)
-            why = str(getattr(e, "reason", None) or e)
-            if getattr(e, "code", 0) in (401, 403, 404, 410, 416):
-                if have and e.code == 416:
-                    os.remove(part)
-                raise ConnectionError("el servidor no lo da ({0})".format(e.code))
-        except http.client.HTTPException as e:
-            why = repr(e)
-        if have < size:
-            stop.wait(1.0)
-    if have != size or digest(part) != sha:
-        os.remove(part)
-        raise ValueError("lo descargado no coincide con su huella; inténtalo otra vez")
-    os.replace(part, dest)
-    return dest
-
-
-def obs_installer_info():
-    """El instalador de OBS para este Windows, de su página en GitHub: (nombre, dirección, bytes, sha256)."""
-    if platform_arm():
-        raise ValueError("para Windows en ARM, OBS no publica instalador")
-    with _web_open(OBS_RELEASE_API, {"Accept": "application/vnd.github+json"}) as resp:
-        rel = json.loads(resp.read(4 << 20).decode("utf-8"))
-    for a in rel.get("assets") or []:
-        name, sha = str(a.get("name") or ""), str(a.get("digest") or "")
-        url = str(a.get("browser_download_url") or "")
-        if re.match(r"^OBS-Studio-[\w.\-]+-Windows-x64-Installer\.exe$", name) and \
-                re.match(r"^sha256:[0-9a-fA-F]{64}$", sha) and url.startswith(OBS_RELEASE_FILES):
-            return name, url, int(a["size"]), sha[7:].lower()
-    raise ValueError("no encuentro el instalador en la página de OBS")
-
-
-def platform_arm():
-    """¿Es un Windows en ARM? (Aunque este Python sea de los de Intel: ahí Windows lo disimula.)"""
-    if sys.platform != "win32":
-        return False
-    try:
-        import ctypes
-        k32 = ctypes.windll.kernel32
-        k32.GetCurrentProcess.restype = ctypes.c_void_p
-        mine, real = ctypes.c_ushort(0), ctypes.c_ushort(0)
-        k32.IsWow64Process2(ctypes.c_void_p(k32.GetCurrentProcess()), ctypes.byref(mine), ctypes.byref(real))
-        return real.value == 0xAA64
-    except Exception:                                            # (un Windows 10 de antes de 2017: Intel)
-        return False
-
-
-def exe_signature_ok(path):
-    """¿La firma digital de ese programa es buena? (True, quién firma), (False, por qué) o (None, por qué) si
-    no se ha podido mirar."""
-    env = {k: v for k, v in os.environ.items() if k.upper() != "PSMODULEPATH"}    # (la de PowerShell 7 lo estropea)
-    try:
-        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                            "$s = Get-AuthenticodeSignature -LiteralPath $env:CAMUI_EXE; "
-                            "Write-Output ('' + $s.Status + '|' + $s.SignerCertificate.Subject)"],
-                           stdin=subprocess.DEVNULL, capture_output=True, timeout=90,
-                           env=dict(env, CAMUI_EXE=path), creationflags=CREATE_NO_WINDOW)
-        st, _sep, who = r.stdout.decode("utf-8", "replace").strip().partition("|")
-    except Exception as e:
-        return None, repr(e)
-    if st == "Valid":
-        return True, who
-    return (False if st in ("HashMismatch", "NotSigned", "NotTrusted") else None), \
-        st or r.stderr.decode("utf-8", "replace").strip()[:200] or "sin respuesta"
-
-
-def obs_install(state, stop):
-    """Descarga e instala OBS Studio. (True, texto), (False, por qué) o (None, "") si se canceló. Por dónde va
-    queda en state (dict, lo lee la ventana): phase ("look", "down", "ask", "setup" o "winget") y prog (Progress)."""
-    try:
-        name, url, size, sha = obs_installer_info()
-    except Exception as e:
-        log.info("OBS: no se puede descargar directamente: %r", e)
-        if not winget_exe():
-            return False, "no se puede mirar la página de OBS ({0})".format(getattr(e, "reason", None) or e)
-        state["phase"] = "winget"
-        return winget_install_obs()
-    d = os.path.join(tempfile.gettempdir(), "cam-ui-obs")
-    prog = state["prog"] = Progress(size)
-    state["phase"] = "down"
-    log.info("OBS: descargando %s (%d bytes)", url, size)
-    t0 = time.monotonic()
-    try:
-        exe = download_file(url, os.path.join(d, name), size, sha, prog, stop)
-    except DownloadStopped:
-        log.info("OBS: descarga cancelada en %d de %d", prog.done, size)
-        return None, ""
-    except Exception as e:
-        log.info("OBS: la descarga ha fallado en %d de %d: %r", prog.done, size, e)
-        return False, "{0}. Lo descargado se guarda: al volver a intentarlo sigue por donde iba".format(e)
-    log.info("OBS: descargado en %.0f s", time.monotonic() - t0)
-    good, who = exe_signature_ok(exe)
-    log.info("OBS: firma del instalador: %s %s", good, who)
-    if good is False:
-        shutil.rmtree(d, ignore_errors=True)
-        return False, "el instalador descargado no lleva una firma buena ({0})".format(who)
-    state["phase"] = "ask"
-    if stop.is_set():
-        return None, ""
-
-    def started():
-        state["t0"] = time.monotonic()
-        state["phase"] = "setup"
-    ok, code = run_elevated_wait(exe, "/S", d, timeout=1200, started=started)
-    if not ok:                                                   # (sin permiso: lo descargado se queda para la próxima)
-        return False, code
-    if code != 0 or not obs_install_dir():
-        return False, "el instalador de OBS ha acabado con el código {0}".format(code)
-    shutil.rmtree(d, ignore_errors=True)
-    return True, "instalado {0}".format(name)
-
-
 def vcam_size_label(size):
     for lab, s in VCAM_SIZES:
         if tuple(s) == tuple(size):
@@ -2806,9 +2453,8 @@ def vcam_size_value(label):
     return VCAM_SIZES[0][1]
 
 
-# ---- (pack 85) La cámara virtual de OBS en Windows, directamente: ya no hace falta pyvirtualcam (cuya licencia, GPL 2,
-# no casa con las de otras piezas que van en el mismo paquete). La cámara que instala OBS lee las imágenes de un trozo de
-# memoria compartida con nombre: una cabecera con el tamaño y tres imágenes NV12 por turnos, cada una con su hora delante.
+# ---- (pack 85) La cámara virtual de OBS en Windows, directamente. (pack 86) Ya no hace falta OBS: cam-ui lleva la suya
+# (CamuiCam, más abajo). Esta queda de reserva, por si en algún PC no se pudiera poner y OBS estuviera instalado.
 OBS_VCAM_CLSID = "{A3FCE0F5-3493-419F-958A-ABA1250EC20B}"
 OBS_VCAM_MAP = "OBSVirtualCamVideo"
 
@@ -2949,20 +2595,114 @@ class CamuiCam:
             self._data.close()
 
 
-class _ObsCamModule:
-    """ObsCam con la forma del módulo pyvirtualcam."""
+class _CamModule:
+    """CamuiCam (o, de reserva, ObsCam) con la forma del módulo pyvirtualcam."""
     PixelFormat, FORMATS = ObsCam.PixelFormat, ObsCam.FORMATS
+    reserve = False
 
     @staticmethod
     def Camera(w, h, fps, fmt=None, **_k):
-        return ObsCam(w, h, fps, fmt)
+        return (ObsCam if _CamModule.reserve else CamuiCam)(w, h, fps, fmt)
+
+
+# ---- (pack 86) Poner la cámara «cam-ui» en Windows: dos DLL pequeñas (64 y 32 bits) que abren Zoom, Chrome... Se
+# registran solo para este usuario, así que no hace falta ser administrador. Van en la carpeta de datos, en una con su
+# huella: una versión nueva no pisa la que pueda tener abierta una videollamada.
+CAMARA_SHA = "da885bcf9af6f3e88c231427585f38ac3c3021113c46f3846c58b36becc067a9"
+CAMARA_SIZE = 76522
+CAMARA_URL = UPDATE_BASE + "camara.zip"
+
+
+def camara_dll(bits):
+    return os.path.join(DATA, "camara", CAMARA_SHA[:12], "cam-ui-camara{0}.dll".format(bits))
+
+
+def store_family():
+    """(tienda) El nombre de familia del paquete, o ""."""
+    import ctypes
+    n, b = ctypes.c_uint32(200), ctypes.create_unicode_buffer(200)
+    return b.value if ctypes.windll.kernel32.GetCurrentPackageFamilyName(ctypes.byref(n), b) == 0 else ""
+
+
+def _camara_keys():
+    """(bits, clave del registro, vista): dónde se apunta cada una."""
+    import winreg
+    return [(b, "Software\\Classes\\CLSID\\" + CAM_CLSID, v) for b, v in ((64, winreg.KEY_WOW64_64KEY), (32, winreg.KEY_WOW64_32KEY))]
+
+
+def camara_ready():
+    """¿Está puesta en este Windows, y es la de esta versión?"""
+    if sys.platform != "win32":
+        return False
+    import winreg
+    for bits, key, view in _camara_keys():
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key + "\\InprocServer32", 0, winreg.KEY_READ | view) as k:
+                p = winreg.QueryValueEx(k, "")[0]
+        except OSError:
+            return False
+        if os.path.normcase(p) != os.path.normcase(camara_dll(bits)) or not os.path.isfile(p):
+            return False
+    return True
+
+
+def _camara_zip():
+    """El camara.zip que viene con el programa o, si falta (actualizado desde uno muy antiguo), el de la web."""
+    try:
+        with open(os.path.join(HERE, "camara.zip"), "rb") as f:
+            data = f.read()
+        if hashlib.sha256(data).hexdigest() == CAMARA_SHA:
+            return data
+    except OSError:
+        pass
+    if STORE:
+        raise ValueError("falta una pieza del programa: prueba a repararlo en Ajustes > Aplicaciones")
+    data = _update_get(CAMARA_URL + "?v=" + CAMARA_SHA[:12], CAMARA_SIZE)
+    if hashlib.sha256(data).hexdigest() != CAMARA_SHA:
+        raise ValueError("la cámara descargada no coincide con su huella: prueba otra vez más tarde")
+    return data
+
+
+def camara_put():
+    """Pone la cámara en Windows, para este usuario. Tarda un segundo: no en el hilo de la ventana. Excepción si no puede."""
+    import winreg
+    import zipfile
+    if camara_ready():
+        return
+    here = os.path.dirname(camara_dll(64))
+    if not all(os.path.isfile(camara_dll(b)) for b in (64, 32)):
+        os.makedirs(here, exist_ok=True)
+        with zipfile.ZipFile(io.BytesIO(_camara_zip())) as z:
+            for b in (64, 32):
+                p = camara_dll(b)
+                with open(p + ".tmp", "wb") as f:
+                    f.write(z.read(os.path.basename(p)))
+                os.replace(p + ".tmp", p)
+    win = os.environ.get("SystemRoot", r"C:\Windows")
+    for bits, sub in ((64, "System32"), (32, "SysWOW64")):
+        r = subprocess.run([os.path.join(win, sub, "regsvr32.exe"), "/s", "/n", "/i:user", camara_dll(bits)],
+                           creationflags=CREATE_NO_WINDOW, timeout=60).returncode
+        log.info("cámara virtual: registrada la de %d bits: %d", bits, r)
+        if r:
+            raise RuntimeError("Windows no ha querido registrar la cámara de {0} bits (código {1})".format(bits, r))
+    # con esto, la DLL sabe si cam-ui sigue instalado; si ya no está, se quita ella sola de la lista de cámaras
+    own = os.path.abspath(__file__)
+    if STORE:
+        own = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Packages", store_family() or "?")
+    for _b, key, view in _camara_keys():
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_WRITE | view) as k:
+            winreg.SetValueEx(k, "Programa", 0, winreg.REG_SZ, own)
+    top = os.path.dirname(here)
+    for n in os.listdir(top):                                        # las de versiones anteriores, si nadie las usa
+        if n != os.path.basename(here):
+            shutil.rmtree(os.path.join(top, n), ignore_errors=True)
 
 
 def load_pyvirtualcam():
-    """Con qué se envía a la cámara virtual: en Windows, la de OBS directamente (ObsCam); en Linux, el módulo
-    pyvirtualcam, o None (no instalado / sin su parte nativa)."""
+    """Con qué se envía a la cámara virtual: en Windows, la de cam-ui (CamuiCam); en Linux, el módulo pyvirtualcam, o
+    None (no instalado / sin su parte nativa)."""
     if os.name == "nt":
-        return _ObsCamModule
+        return _CamModule
     try:
         import pyvirtualcam
         return pyvirtualcam
@@ -2972,7 +2712,7 @@ def load_pyvirtualcam():
 
 
 class VirtualCam:
-    """Recibe de ffmpeg fotogramas (RGB, o NV12 con la de OBS) por un socket local y los envía a la cámara virtual.
+    """Recibe de ffmpeg fotogramas (NV12 en Windows; RGB en Linux) por un socket local y los envía a la cámara virtual.
     Tres hilos como mucho: aceptar la conexión, leer (SIEMPRE vacía el socket, para que ffmpeg
     nunca se bloquee y arrastre la grabación) y enviar (solo el último fotograma; si va lento
     se descartan los anteriores). La cámara virtual se queda abierta aunque ffmpeg se reinicie."""
@@ -14043,6 +13783,10 @@ class CamApp:
         self._layout_set = None
         self._store_new = self._store_said = False        # (tienda) hay una versión nueva, y ya se ha dicho
         self._store_told = self._cfg.get("store_told")    # el pack que había cuando salió la ventana
+        self._camara_busy, self._cam_dlg = False, None    # (pack 86) poniendo la cámara «cam-ui» en Windows
+        vc = self._cfg.get("vcam")
+        # si no usaba la cámara virtual, no hay nada que avisar: no echará de menos la de OBS
+        self._cam_told = bool(self._cfg.get("cam_told")) or not (isinstance(vc, dict) and vc.get("on"))
         nc = self._cfg.get("net_cams")
         self.net_cams = dict((lab, d) for lab, d in nc.items()
                               if isinstance(d, dict) and d.get("spec")) if isinstance(nc, dict) else {}
@@ -15269,7 +15013,7 @@ class CamApp:
                                            command=lambda m=m: self.set_mode(m))
         self.mode_menu.add_separator()
         self._vcam_var = tk.BooleanVar(value=False)
-        self.mode_menu.add_checkbutton(label="Cámara virtual (OBS)", variable=self._vcam_var,
+        self.mode_menu.add_checkbutton(label="Cámara virtual", variable=self._vcam_var,
                                        command=self.toggle_vcam)
         self._ip_var = tk.BooleanVar(value=False)
         self.mode_menu.add_checkbutton(label="En la red (ver desde otro equipo)", variable=self._ip_var,
@@ -15536,7 +15280,7 @@ class CamApp:
     def _menu_out(self, m):
         self._vcam_var.set(bool(self.vcam_on))
         self._ip_var.set(bool(self.ipout_on))
-        m.add_checkbutton(label="Cámara virtual (videollamadas, OBS)", variable=self._vcam_var,
+        m.add_checkbutton(label="Cámara virtual (videollamadas)", variable=self._vcam_var,
                           command=self.toggle_vcam)
         m.add_checkbutton(label="En la red (verlo desde otro equipo o móvil)", variable=self._ip_var,
                           command=self.toggle_ipout)
@@ -15997,11 +15741,10 @@ class CamApp:
         ttk.Combobox(vf, textvariable=self.v_vsize, values=[z[0] for z in VCAM_SIZES], width=24,
                      state="readonly").grid(row=0, column=1, sticky="w")
         ttk.Label(vf, style="Muted.TLabel", wraplength=380, justify="left",
-                  text="Ofrece el mosaico como una cámara más (se elige «OBS Virtual Camera» en "
-                       "Teams, Zoom, Meet…); también en la bandeja, el menú «Modo» y, en compacto y "
-                       "mini, el botón 📹. Necesita OBS Studio instalado y "
-                       "el paquete pyvirtualcam. Solo vídeo, sin audio; el mosaico se centra con "
-                       "barras negras en 16:9. Solo un programa puede usar esa cámara a la vez."
+                  text="Ofrece el mosaico como una cámara más: en Teams, Zoom, Meet… se elige «cam-ui». También "
+                       "en la bandeja, el menú «Modo» y, en compacto y mini, el botón 📹. No hace falta instalar "
+                       "nada más. Solo vídeo, sin audio; el mosaico se centra con barras negras en 16:9. La pueden "
+                       "usar varios programas a la vez."
                   if os.name == "nt" else
                   "Ofrece el mosaico como una cámara más: en Zoom, Meet, Firefox… se elige «cam-ui». "
                   "También en la bandeja y, en compacto y mini, el botón 📹. La primera vez pone el "
@@ -18385,7 +18128,7 @@ class CamApp:
                      "pinned": bool(self._pinned),
                      "geo": dict(self._geo), "tray_asked": bool(self._tray_asked)}
         cfg["startup"] = round(float(self.eng.startup_time), 2)     # para grabar sin vista previa
-        cfg["vcam"] = {"on": bool(self.vcam_on), "size": list(vcam_size_value(self.v_vsize.get()))}
+        cfg["vcam"] = {"on": bool(self.vcam_on or self._camara_busy), "size": list(vcam_size_value(self.v_vsize.get()))}
         cfg["ipout"] = {"on": bool(self.ipout_on), "size": list(ip_size_value(self.v_ipsize.get())),
                         "port": self._ip_port()}
         cfg["phonecam"] = {"port": self._phonecam_port(),   # siempre activa: no hace falta guardar "on"
@@ -18393,6 +18136,8 @@ class CamApp:
         cfg["airplay"] = {"on": bool(self.airplay.on)}
         if self._store_told:
             cfg["store_told"] = self._store_told
+        if self._cam_told:
+            cfg["cam_told"] = True
         cfg["phones_align"] = {"on": bool(self.v_align.get()), "old": sorted(self._align_old)}
         # las cámaras de móvil se añaden solas cuando el móvil se conecta de verdad (su URL
         # depende de la sesión en marcha, no sobrevive a cerrar cam-ui) -- no se guardan, para
@@ -19093,7 +18838,7 @@ class CamApp:
             self._vcam_enable()
 
     def _vcam_enable(self, quiet=False):
-        """Abre la cámara virtual de OBS. quiet: al arrancar, sin diálogos. True si queda activa."""
+        """Abre la cámara virtual. quiet: al arrancar, sin diálogos. True si queda activa."""
         if DEV_OS not in ("windows", "linux") and self.vcam._module is None:
             if not quiet:
                 messagebox.showinfo("Cámara virtual", "La cámara virtual (el mosaico como cámara "
@@ -19111,6 +18856,9 @@ class CamApp:
                 else:
                     self._vcam_linux_problem(None)
                 return False
+        if DEV_OS == "windows" and self.vcam._module is None and not _CamModule.reserve and not camara_ready():
+            self._camara_prepare(quiet)         # (la primera vez, o con una versión nueva: un segundo, y sigue sola)
+            return False
         mod = self.vcam._module or load_pyvirtualcam()
         if mod is None:
             if quiet:
@@ -19127,9 +18875,7 @@ class CamApp:
             log.error("cámara virtual: no se pudo abrir: %s", e)
             self._refresh_buttons()
             if quiet:
-                self._later_status("No se pudo abrir la cámara virtual (¿OBS instalado?). Pulsa 📹 para "
-                                   "ponerla." if DEV_OS == "windows" else
-                                   "No se pudo abrir la cámara virtual: pulsa 📹 para ver qué pasa.")
+                self._later_status("No se pudo abrir la cámara virtual: pulsa 📹 para ver qué pasa.")
             elif DEV_OS == "linux":
                 self._vcam_linux_problem(e)
             else:
@@ -19137,10 +18883,69 @@ class CamApp:
             return False
         self.vcam_on = True
         self.paused = False
-        self._vcam_changed("Cámara virtual activa: «{0}» {1}×{2}.".format(
-            VCAM_LINUX_NAME if DEV_OS == "linux" else (self.vcam.device or "OBS Virtual Camera"),
-            w, h), quiet)
+        self._vcam_changed("Cámara virtual activa: elige «{0}» en Zoom, Teams, Meet… ({1}×{2}).".format(
+            VCAM_LINUX_NAME if DEV_OS == "linux" else (self.vcam.device or "cam-ui"), w, h), quiet)
+        if DEV_OS == "windows" and self.vcam.device == CamuiCam.device:
+            self._camara_told(quiet)
         return True
+
+    def _camara_prepare(self, quiet):
+        """(pack 86, Windows) Pone la cámara «cam-ui» en este Windows y, hecho, la enciende."""
+        if self._camara_busy:
+            return
+        self._camara_busy, res = True, []
+        self._set_status("Preparando la cámara «cam-ui»…")
+        self._refresh_buttons()
+
+        def work():
+            try:
+                camara_put()
+                res.append(None)
+            except Exception as e:
+                log.error("cámara virtual: no se pudo poner:\n%s", traceback.format_exc())
+                res.append(e)
+
+        def wait():
+            if not res:
+                self.root.after(100, wait)
+                return
+            self._camara_busy = False
+            if res[0] is not None and not obs_vcam_registered():
+                self._refresh_buttons()
+                if quiet:
+                    self._later_status("No se pudo poner la cámara virtual: pulsa 📹 para ver qué pasa.")
+                else:
+                    self._vcam_problem(res[0])
+                return
+            _CamModule.reserve = res[0] is not None         # (no se deja poner, pero está la de OBS: con esa)
+            if self.recording or self.vcam_on:
+                return
+            if self._vcam_enable(quiet) and quiet and self.order:
+                self._schedule_restart(200)                # (la vista previa pudo empezar sin ella)
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(100, wait)
+
+    def _camara_told(self, quiet):
+        """Quien usaba la de OBS tiene que elegir la nueva en sus programas: se dice una vez."""
+        if self._cam_told:
+            return
+        self._cam_told = True
+        if not quiet:
+            return                                         # (encendida ahora: ya lo dice la barra de abajo)
+        top = self._cam_dlg = tk.Toplevel(self.root)
+        top.title("La cámara virtual ha cambiado")
+        top.configure(bg=BG)
+        top.resizable(False, False)
+        top.transient(self.root)
+        ttk.Label(top, text="cam-ui ya tiene su propia cámara y no necesita OBS Studio.", justify="left").pack(
+            anchor="w", padx=20, pady=(18, 6))
+        ttk.Label(top, style="Muted.TLabel", justify="left", wraplength=420,
+                  text="En Zoom, Teams, Meet y los demás, elige ahora la cámara «cam-ui» en lugar de «OBS Virtual Camera». "
+                       "Si un programa ya estaba abierto, ciérralo y vuelve a abrirlo para que la vea.").pack(
+            anchor="w", padx=20, pady=(0, 12))
+        ttk.Button(top, text="Entendido", command=top.destroy).pack(anchor="e", padx=20, pady=(0, 16))
+        top.bind("<Escape>", lambda e: top.destroy())
+        _center_over(top, self.root)
 
     def _vcam_disable(self, why=None):
         if not self.vcam_on and not self.vcam.active:
@@ -19286,191 +19091,35 @@ class CamApp:
                                    buttons=[str(b.cget("text")) for b in acts], st=st)
 
     def _vcam_problem(self, err):
-        """(pack 65) No se pudo abrir la cámara virtual: en vez de un mensaje con una dirección
-        que no se puede pulsar, una ventana que ofrece arreglarlo -- instalar OBS Studio (pack 83:
-        con lo que lleva la descarga y lo que falta) o abrir su página de descarga o, si ya está, registrar su cámara virtual
-        (como administrador) -- y, hecho eso, la vuelve a abrir sola."""
+        """No se pudo poner o abrir la cámara virtual: qué ha pasado y qué se puede hacer."""
         old = getattr(self, "_vcam_dlg", None)
         if old is not None:
             try:
                 old.destroy()
             except Exception:
                 pass
-        missing = vcam_missing_error(err)
-        obs = obs_install_dir() if missing else None
-        reg = obs_vcam_register_cmd(obs) if obs else None
-        tried = getattr(self, "_vcam_fix_tried", False)
-        top = tk.Toplevel(self.root)
-        self._vcam_dlg = top
+        busy = "in use" in str(err).lower() and not _CamModule.reserve
+        top = self._vcam_dlg = tk.Toplevel(self.root)
         top.title("Cámara virtual")
         top.configure(bg=BG)
         top.transient(self.root)
         top.resizable(False, False)
         frm = ttk.Frame(top)
         frm.pack(fill="both", expand=True, padx=16, pady=14)
-        if missing and not obs:
-            kind = "install"
-            txt = ("Para ofrecer el mosaico como una cámara más (Teams, Zoom, Meet…) se usa la "
-                   "cámara virtual de OBS Studio, y no está instalado en este PC.\n\n"
-                   "OBS Studio es gratis. Se instala una vez y no hace falta abrirlo." + (
-                       " Descárgalo de su página y, cuando lo tengas, vuelve a pulsar «Cámara virtual»."
-                       if STORE else ""))
-        elif missing and reg and not tried:
-            kind = "register"
-            txt = ("OBS Studio está instalado, pero su cámara virtual no está registrada en Windows "
-                   "(pasa a veces tras actualizar OBS).\n\n"
-                   "Se puede registrar ahora: Windows pedirá permiso de administrador.")
-        else:
-            kind = "other"
-            txt = ("No se pudo abrir la cámara virtual.\n\n" + str(err).strip()[-400:] + "\n\n" +
-                   ("Ya se registró y sigue sin aparecer: prueba a reiniciar el PC. " if tried else "") +
-                   "Si OBS tiene su cámara virtual iniciada, ciérrala (solo puede usarla un programa).")
+        txt = ("Otro cam-ui de este PC ya está enviando a la cámara virtual. Apágala allí, o cierra ese cam-ui, y vuelve a "
+               "intentarlo." if busy else
+               "No se pudo encender la cámara virtual.\n\n" + str(err).strip()[-400:] + "\n\nSi tienes un antivirus que no "
+               "sea el de Windows, mira si ha bloqueado «cam-ui-camara64.dll».")
         ttk.Label(frm, text=txt, wraplength=430, justify="left").pack(anchor="w")
-        prog = ttk.Label(frm, text="", style="Muted.TLabel", wraplength=430, justify="left")
-        prog.pack(anchor="w", pady=(8, 0))
-        bar = ttk.Progressbar(frm, maximum=1000, length=430)
         btns = ttk.Frame(frm)
         btns.pack(fill="x", pady=(12, 0))
-        acts = []
-
-        res = {}
-        stop = threading.Event()
-
-        def busy(msg):
-            prog.config(text=msg)
-            for b in acts:
-                b.state(["disabled"])
-            res.clear()
-            top.after(150, wait)
-
-        def wait():
-            # el trabajo va en otro hilo; Tk solo se toca desde aquí
-            if not top.winfo_exists():
-                return
-            if "r" in res:
-                done_fix(*res["r"])
-            else:
-                top.after(150, wait)
-
-        def done_fix(ok, msg):
-            if not top.winfo_exists():
-                return
-            if ok:
-                top.destroy()
-                self._vcam_fix_tried = True
-                self._set_status("Listo: se vuelve a abrir la cámara virtual…")
-                self.root.after(300, self._vcam_enable)
-            else:
-                bar.stop()
-                bar.pack_forget()
-                close.config(text="Cerrar")
-                close.state(["!disabled"])
-                prog.config(text="Cancelado. Lo descargado se guarda: si vuelves a pulsar, sigue por donde iba."
-                            if ok is None else "No se pudo: {0}".format(msg))
-                if kind == "install":
-                    self._set_status("OBS Studio no se ha instalado.")
-                for b in acts:
-                    b.state(["!disabled"])
-
-        def install():
-            state = {"phase": "look"}
-            stop.clear()
-            busy("Buscando la última versión de OBS Studio…")
-            self._set_status("Instalando OBS Studio…")
-
-            def run():
-                try:
-                    ok, msg = obs_install(state, stop)
-                except Exception as e:
-                    log.error("instalar OBS: %s", traceback.format_exc())
-                    ok, msg = False, repr(e)
-                log.info("cámara virtual: instalar OBS: %s %s", ok, msg[-300:])
-                res["r"] = (ok, msg)
-
-            def spin(on):
-                """La barra: lo que lleva (descarga) o de lado a lado (no se sabe cuánto falta)."""
-                want = "indeterminate" if on else "determinate"
-                if str(bar.cget("mode")) != want:
-                    bar.config(mode=want)
-                    bar.start(50) if on else bar.stop()
-
-            def show(last=None):
-                if not top.winfo_exists() or "r" in res or res.get("on") is not state:
-                    return                                       # (acabó, o esta ya es otra vez)
-                ph = state["phase"]
-                if ph == "down" and state["prog"].fraction() >= 1:
-                    ph = "check"
-                spin(ph != "down")
-                close.config(text="Cancelar" if ph in ("look", "down", "check") else "Cerrar")
-                if ph not in ("look", "down", "check"):
-                    close.state(["!disabled"])
-                if ph == "down":
-                    bar.config(value=1000 * state["prog"].fraction())
-                    prog.config(text="Descargando OBS Studio\n" + state["prog"].text())
-                    pc = int(100 * state["prog"].fraction())
-                    if pc != last:
-                        self._set_status("Descargando OBS Studio… {0} %".format(pc))
-                        last = pc
-                elif ph == "check":
-                    prog.config(text="Descargado. Comprobando que está entero y que es de OBS…")
-                elif ph == "ask":
-                    prog.config(text="Descargado y comprobado. Windows te pide permiso para instalarlo: acéptalo "
-                                     "(si no ves la ventana, mira en la barra de tareas).")
-                elif ph == "setup":
-                    prog.config(text="Instalando OBS Studio… {0} s. Suele tardar menos de un minuto.".format(
-                        int(time.monotonic() - state["t0"])))
-                elif ph == "winget":
-                    prog.config(text="Instalando OBS Studio con winget: así no se puede ver cuánto lleva. Puede "
-                                     "tardar unos minutos y Windows te pedirá permiso.")
-                if ph != last and ph in ("ask", "setup", "winget"):
-                    self._set_status("Instalando OBS Studio…")
-                    last = ph
-                top.after(200, show, last)
-            res["on"] = state
-            bar.pack(fill="x", pady=(8, 0), before=btns)
-            threading.Thread(target=run, daemon=True).start()
-            show()
-
-        def register():
-            busy("Registrando la cámara virtual de OBS… (acepta el permiso de Windows)")
-
-            def run():
-                ok, code = run_elevated_wait(*reg)
-                log.info("cámara virtual: registrar la de OBS: %s %s", ok, code)
-                res["r"] = (ok and code == 0, code if ok else code)
-            threading.Thread(target=run, daemon=True).start()
-
-        def web():
-            self._open_url(OBS_DOWNLOAD_URL)
-
-        def shut():
-            if str(close.cget("text")) == "Cancelar":            # para la descarga; la ventana se queda
-                stop.set()
-                close.state(["disabled"])
-            else:
-                top.destroy()
-        close = ttk.Button(btns, text="Cerrar", command=shut)
-        close.pack(side="right")
-        top.protocol("WM_DELETE_WINDOW", lambda: (stop.set(), top.destroy()))
-        if kind == "install":
-            if not STORE and (winget_exe() or not platform_arm()):
-                acts.append(ttk.Button(btns, text="Instalar OBS Studio", style="Accent.TButton",
-                                       command=install))
-            acts.append(ttk.Button(btns, text="Abrir la página de descarga", command=web))
-        elif kind == "register":
-            acts.append(ttk.Button(btns, text="Registrar la cámara virtual", style="Accent.TButton",
-                                   command=register))
-        else:
-            acts.append(ttk.Button(btns, text="Página de OBS Studio", command=web))
-        for b in acts:
-            b.pack(side="left", padx=(0, 6))
-        top.bind("<Escape>", lambda e: shut())
-        try:
-            _center_over(top, self.root)
-        except Exception:
-            pass
-        self._vcam_dlg_info = dict(top=top, kind=kind, text=txt, prog=prog, bar=bar, close=close,
-                                   buttons=[str(b.cget("text")) for b in acts], acts=acts)
+        again = ttk.Button(btns, text="Volver a intentarlo", style="Accent.TButton",
+                           command=lambda: (top.destroy(), self._vcam_enable()))
+        again.pack(side="left")
+        ttk.Button(btns, text="Cerrar", command=top.destroy).pack(side="right")
+        top.bind("<Escape>", lambda e: top.destroy())
+        _center_over(top, self.root)
+        self._vcam_dlg_info = dict(top=top, text=txt, again=again)
 
     def _vcam_offer_install(self):
         if self._vcam_asked and not messagebox.askyesno(
@@ -19480,8 +19129,8 @@ class CamApp:
         if messagebox.askyesno(
                 "Cámara virtual",
                 "Para ofrecer el mosaico como una cámara más en Teams, Zoom, Meet… hace falta el "
-                "paquete «pyvirtualcam» (pequeño; se instala con pip y necesita internet) y tener "
-                "OBS Studio instalado (gratis; no hace falta abrirlo).\n\n¿Instalar pyvirtualcam ahora?"):
+                "paquete «pyvirtualcam» (pequeño; se instala con pip y necesita internet).\n\n"
+                "¿Instalarlo ahora?"):
             self._set_status("Instalando pyvirtualcam…")
 
             def run():

@@ -37,7 +37,8 @@ jobs:
           python3 -c "import re, hashlib; s = open('camui.py', encoding='utf-8').read(); d = open('_site/uxplay-windows.zip', 'rb').read(); assert re.search(r'UXPLAY_SHA = \"(\w+)\"', s).group(1) == hashlib.sha256(d).hexdigest() and int(re.search(r'UXPLAY_SIZE = (\d+)', s).group(1)) == len(d)"
           grep -q '^Exec=sh -c "(wget -qO- https://enderhugin.github.io/cam-ui/instalar-linux.sh' _site/cam-ui-instalar.desktop
           test -f _site/dl/pyi_update.py
-          python3 -c "import json; u = json.load(open('_site/dl/update.json')); assert {'camui.py', 'pyi_update.py'} <= set(u['files']) and u['pack'] > 0, u"
+          python3 -c "import re, hashlib; s = open('camui.py', encoding='utf-8').read(); d = open('_site/dl/camara.zip', 'rb').read(); assert re.search(r'CAMARA_SHA = \"(\w+)\"', s).group(1) == hashlib.sha256(d).hexdigest()"
+          python3 -c "import json; u = json.load(open('_site/dl/update.json')); assert {'camui.py', 'pyi_update.py', 'camara.zip'} <= set(u['files']) and u['pack'] > 0, u"
           ! grep -q '__BASE_URL__\|__VERSION__' _site/index.html
       - uses: actions/upload-pages-artifact@v3
         with:

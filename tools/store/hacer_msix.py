@@ -98,7 +98,7 @@ def python(dst, lic):
 
 
 def programa(app, lic):
-    for f in ('camui.py', 'NOVEDADES.md', 'LICENCIAS.md', 'LICENSE'):
+    for f in ('camui.py', 'camara.zip', 'NOVEDADES.md', 'LICENCIAS.md', 'LICENSE'):
         shutil.copy(os.path.join(RAIZ, f), app)
     shutil.copy(os.path.join(AQUI, 'arranca.py'), app)
     shutil.copy(os.path.join(RAIZ, 'assets', 'cam-ui.ico'), os.path.join(app, 'icon.ico'))

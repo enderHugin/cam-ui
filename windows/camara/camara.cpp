@@ -802,7 +802,32 @@ public:
 };
 static Fabrica g_fabrica;
 
-STDAPI DllGetClassObject(REFCLSID c, REFIID i, void **p) { if (c == CLSID_CAMARA) return g_fabrica.QueryInterface(i, p); if (p) *p = 0; return CLASS_E_CLASSNOTAVAILABLE; }
+#define CLAVE L"{504E1109-4355-4BA7-A9E6-A6AE39784789}"
+
+/** Si cam-ui ya no está instalado (camui.py deja apuntado dónde vive), la cámara se quita sola de la lista. */
+static bool huerfana() {
+    wchar_t p[MAX_PATH];
+    DWORD n = sizeof p;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Classes\\CLSID\\" CLAVE, L"Programa", RRF_RT_REG_SZ, 0, p, &n) || !p[0]) return false;
+    if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) return false;
+    DWORD e = GetLastError();
+    if (e != ERROR_FILE_NOT_FOUND && e != ERROR_PATH_NOT_FOUND) return false;
+    static const REGSAM VISTAS[] = {KEY_WOW64_64KEY, KEY_WOW64_32KEY};
+    static const wchar_t *const DE[] = {L"Software\\Classes\\CLSID", L"Software\\Classes\\CLSID\\{860BB310-5D01-11D0-BD3B-00A0C911CE86}\\Instance"};
+    for (int v = 0; v < 2; v++) for (int k = 0; k < 2; k++) {
+        HKEY h;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER, DE[k], 0, KEY_ALL_ACCESS | VISTAS[v], &h)) continue;
+        RegDeleteTreeW(h, CLAVE);
+        RegCloseKey(h);
+    }
+    return true;
+}
+
+STDAPI DllGetClassObject(REFCLSID c, REFIID i, void **p) {
+    if (c == CLSID_CAMARA && !huerfana()) return g_fabrica.QueryInterface(i, p);
+    if (p) *p = 0;
+    return CLASS_E_CLASSNOTAVAILABLE;
+}
 STDAPI DllCanUnloadNow() { return g_vivos ? S_FALSE : S_OK; }
 
 static LONG poner(HKEY k, const wchar_t *n, const wchar_t *v) { return RegSetValueExW(k, n, 0, REG_SZ, (const BYTE *)v, (DWORD)(wcslen(v) + 1) * 2); }
@@ -838,7 +863,7 @@ static HRESULT mapa(bool si) {            // que salga en la lista de cámaras
 
 STDAPI DllUnregisterServer() {
     wchar_t k[80];
-    wcscpy(k, L"CLSID\\{504E1109-4355-4BA7-A9E6-A6AE39784789}");
+    wcscpy(k, L"CLSID\\" CLAVE);
     mapa(false);
     RegDeleteTreeW(HKEY_CLASSES_ROOT, k);
     return S_OK;
@@ -848,7 +873,7 @@ STDAPI DllRegisterServer() {
     wchar_t yo[MAX_PATH];
     HKEY k = 0, s = 0;
     if (!GetModuleFileNameW(g_dll, yo, MAX_PATH)) return SELFREG_E_CLASS;
-    LONG e = RegCreateKeyExW(HKEY_CLASSES_ROOT, L"CLSID\\{504E1109-4355-4BA7-A9E6-A6AE39784789}", 0, 0, 0, KEY_ALL_ACCESS, 0, &k, 0);
+    LONG e = RegCreateKeyExW(HKEY_CLASSES_ROOT, L"CLSID\\" CLAVE, 0, 0, 0, KEY_ALL_ACCESS, 0, &k, 0);
     if (!e) e = poner(k, 0, NOMBRE);
     if (!e) e = RegCreateKeyExW(k, L"InprocServer32", 0, 0, 0, KEY_ALL_ACCESS, 0, &s, 0);
     if (!e) e = poner(s, 0, yo);

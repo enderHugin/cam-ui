@@ -5,7 +5,7 @@ name: Paquete de la Microsoft Store
 on:
   workflow_dispatch:
   push:
-    paths: ["camui.py", "LICENCIAS.md", "site/uxplay-windows.zip", "tools/store/**", ".github/workflows/store.yml"]
+    paths: ["camui.py", "camara.zip", "LICENCIAS.md", "site/uxplay-windows.zip", "tools/store/**", ".github/workflows/store.yml"]
 permissions:
   contents: read
 jobs:
@@ -44,12 +44,6 @@ jobs:
           "{0:N0} MB, sha256 {1}" -f ((Get-Item cam-ui.msix).Length / 1MB), (Get-FileHash cam-ui.msix).Hash.ToLower()
       - uses: actions/upload-artifact@v4
         with: { name: cam-ui-msix, path: cam-ui.msix, compression-level: 0 }
-      - name: OBS Studio, para probar la cámara virtual
-        continue-on-error: true
-        env: { PYTHONUTF8: '1' }
-        run: |
-          pip install -q -r requirements.txt cryptography opencv-python-headless pygrabber
-          python -u tests/win_obs.py
       - name: Instalar y usar
         shell: powershell
         run: |

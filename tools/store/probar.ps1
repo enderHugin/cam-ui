@@ -68,13 +68,20 @@ $fw = Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -ErrorAction Sil
 $fw | ForEach-Object { $g = $_ | Get-NetFirewallRule; '  {0} {1} {2} {3}' -f $g.Direction, $g.Action, $g.Profile, $_.Program }
 Bien (@($fw).Count -ge 5) "reglas de entrada puestas por el paquete: $(@($fw).Count)"
 
-'== camara virtual de OBS'
-if (Test-Path 'C:\Program Files\obs-studio') {
-  pip install -q opencv-python-headless pygrabber
-  Dentro "`"$pwd\tools\store\prueba_camara.py`"" "$env:USERPROFILE\camara.txt"; Start-Sleep 6
-  python tools\store\prueba_lee_camara.py; Bien ($LASTEXITCODE -eq 0) 'otro programa ve lo que envia el cam-ui del paquete'
-  Start-Sleep 12; Get-Content "$env:USERPROFILE\camara.txt" -Encoding UTF8
-} else { '  (sin OBS: no se mira)' }
+'== camara virtual'
+pip install -q opencv-python-headless pygrabber
+Dentro "`"$pwd\tools\store\prueba_camara.py`"" "$env:USERPROFILE\camara.txt"; Start-Sleep 9
+Get-Content "$env:USERPROFILE\camara.txt" -Encoding UTF8
+# como administrador (este Windows lo es siempre) y como un programa normal, que es lo que son Zoom o Chrome
+python tools\store\prueba_lee_camara.py 2>&1 | Out-String
+'{0} -> codigo {1}' -f 'como administrador', $LASTEXITCODE
+$py = (Get-Command python).Source
+"@echo off`r`ncd /d `"$pwd`"`r`n`"$py`" tools\store\prueba_lee_camara.py > lee.txt 2>&1`r`necho codigo %errorlevel% >> lee.txt" | Out-File lee.cmd -Encoding ascii
+runas /trustlevel:0x20000 "cmd /c `"$pwd\lee.cmd`""
+$null = Espera 40 { (Get-Content lee.txt -Raw -ErrorAction SilentlyContinue) -match 'codigo \d' }
+Get-Content lee.txt -Encoding UTF8; Bien ((Get-Content lee.txt -Raw) -match 'codigo 0') 'otro programa ve lo que envia el cam-ui del paquete'
+reg query "HKCU\Software\Classes\CLSID\{504E1109-4355-4BA7-A9E6-A6AE39784789}" /s 2>&1 | Out-String
+Start-Sleep 18; Get-Content "$env:USERPROFILE\camara.txt" -Encoding UTF8 | Select-Object -Last 1
 
 '== donde ha escrito'
 $priv = "$env:LOCALAPPDATA\Packages\$($p.PackageFamilyName)"
