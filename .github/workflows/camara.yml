@@ -5,7 +5,7 @@ name: Cámara virtual propia
 on:
   workflow_dispatch:
   push:
-    paths: ["windows/camara/**", "tests/win_camara.py", ".github/workflows/camara.yml"]
+    paths: ["windows/camara/**", "camara.zip", "tests/win_camara.py", ".github/workflows/camara.yml"]
 permissions:
   contents: read
 jobs:
@@ -15,7 +15,8 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq g++-mingw-w64-x86-64 g++-mingw-w64-i686 > /dev/null
-          PRUEBA=1 bash windows/camara/construir.sh camara && sha256sum camara/*.dll
+          PRUEBA=1 bash windows/camara/construir.sh camara
+          unzip -o camara.zip -d camara && sha256sum camara/*.dll   # (se prueban las que se reparten, no estas de aquí)
       - uses: actions/upload-artifact@v4
         with: { name: camara, path: camara }
   probar:
