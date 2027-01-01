@@ -2610,8 +2610,8 @@ class _CamModule:
 # ---- (pack 86) Poner la cámara «cam-ui» en Windows: dos DLL pequeñas (64 y 32 bits) que abren Zoom, Chrome... Se
 # registran solo para este usuario, así que no hace falta ser administrador. Van en la carpeta de datos, en una con su
 # huella: una versión nueva no pisa la que pueda tener abierta una videollamada.
-CAMARA_SHA = "da885bcf9af6f3e88c231427585f38ac3c3021113c46f3846c58b36becc067a9"
-CAMARA_SIZE = 76522
+CAMARA_SHA = "a081c00adc3844576d7f62f7bd33f528b9b451c122024dbb6632e38c57e77513"
+CAMARA_SIZE = 76600
 CAMARA_URL = UPDATE_BASE + "camara.zip"
 
 

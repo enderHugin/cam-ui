@@ -68,11 +68,12 @@ class Lector {
     HANDLE hc, hd;
     const Cabecera *c;
     const BYTE *d;
+    DWORD dh;                             // el hueco con el que se abrió d: nunca se lee más allá de 3 * dh
     wchar_t cual[64];
     unsigned long long mirado;            // cuándo se buscó por última vez, si no estaba
-    void soltar_datos() { if (d) UnmapViewOfFile(d); if (hd) CloseHandle(hd); d = 0; hd = 0; cual[0] = 0; }
+    void soltar_datos() { if (d) UnmapViewOfFile(d); if (hd) CloseHandle(hd); d = 0; hd = 0; dh = 0; cual[0] = 0; }
 public:
-    Lector() : hc(0), hd(0), c(0), d(0), mirado(0) { cual[0] = 0; }
+    Lector() : hc(0), hd(0), c(0), d(0), dh(0), mirado(0) { cual[0] = 0; }
     ~Lector() { soltar(); }
     void soltar() { soltar_datos(); if (c) UnmapViewOfFile(c); if (hc) CloseHandle(hc); c = 0; hc = 0; }
 
@@ -106,11 +107,15 @@ public:
             soltar_datos();
             hd = OpenFileMappingW(FILE_MAP_READ, FALSE, q);
             if (!hd) return 0;
-            d = (const BYTE *)MapViewOfFile(hd, FILE_MAP_READ, 0, 0, (SIZE_T)c->hueco * 3);
+            dh = c->hueco;
+            d = (const BYTE *)MapViewOfFile(hd, FILE_MAP_READ, 0, 0, (SIZE_T)dh * 3);
             if (!d) { soltar_datos(); return 0; }
             memcpy(cual, q, sizeof q);
         }
-        return d + (SIZE_T)c->hueco * (c->n % 3);
+        // (si cam-ui cambia de tamaño justo ahora, lo leído arriba puede ser mitad de antes y mitad de después: a lo sumo
+        // sale una imagen rara, pero no se lee fuera, que tumbaría el programa de videollamadas)
+        if ((unsigned long long)*w * *h * 3 / 2 > dh) { soltar_datos(); return 0; }
+        return d + (SIZE_T)dh * (c->n % 3);
     }
 };
 
@@ -302,6 +307,7 @@ class Salida : public IPin, public IAMStreamConfig, public IKsPropertySet, publi
     bool fijado;
     Formato sale;
     HANDLE hilo, alto;
+    volatile LONG pausa;
     int medidas[10][2], nmed;
 
     bool acordar(IPin *p, const AM_MEDIA_TYPE *t, HRESULT *r);
@@ -319,7 +325,8 @@ public:
     }
     HRESULT preparar() { return otro && alm ? alm->Commit() : S_OK; }
     void correr();
-    void parar(bool del_todo);
+    void pausar() { pausa = 1; }          // (sin esperar al hilo: quien pinta puede tenerlo retenido hasta que se pare)
+    void parar();
 
     STDMETHODIMP QueryInterface(REFIID i, void **p);
     STDMETHODIMP_(ULONG) AddRef();
@@ -385,7 +392,7 @@ public:
         pin = new Salida(this);
     }
     virtual ~Filtro() {
-        pin->parar(true);
+        pin->parar();
         delete pin;
         if (reloj) reloj->Release();
         DeleteCriticalSection(&cs);
@@ -406,11 +413,11 @@ public:
     STDMETHODIMP_(ULONG) Release() { LONG r = InterlockedDecrement(&refs); if (!r) delete this; return r; }
     STDMETHODIMP GetClassID(CLSID *c) { if (!c) return E_POINTER; *c = CLSID_CAMARA; return S_OK; }
 
-    STDMETHODIMP Stop() { EnterCriticalSection(&cs); pin->parar(true); st = State_Stopped; LeaveCriticalSection(&cs); return S_OK; }
+    STDMETHODIMP Stop() { EnterCriticalSection(&cs); pin->parar(); st = State_Stopped; LeaveCriticalSection(&cs); return S_OK; }
     STDMETHODIMP Pause() {
         EnterCriticalSection(&cs);
         HRESULT r = S_OK;
-        if (st == State_Stopped) r = pin->preparar(); else if (st == State_Running) pin->parar(false);
+        if (st == State_Stopped) r = pin->preparar(); else if (st == State_Running) pin->pausar();
         if (SUCCEEDED(r)) { st = State_Paused; r = S_OK; }
         LeaveCriticalSection(&cs);
         return r;
@@ -511,7 +518,7 @@ STDMETHODIMP Filtro::EnumPins(IEnumPins **e) { if (!e) return E_POINTER; *e = ne
 
 // ---- Salida --
 
-Salida::Salida(Filtro *f) : fi(f), otro(0), entrada(0), alm(0), fijado(false), hilo(0), alto(0), nmed(0) {
+Salida::Salida(Filtro *f) : fi(f), otro(0), entrada(0), alm(0), fijado(false), hilo(0), alto(0), pausa(0), nmed(0) {
     static const int ESTAS[][2] = {{1280, 720}, {1920, 1080}, {960, 540}, {848, 480}, {640, 360}, {640, 480}, {320, 240}};
     Lector l;
     int w, h;
@@ -704,16 +711,17 @@ STDMETHODIMP Salida::GetStreamCaps(int k, AM_MEDIA_TYPE **t, BYTE *c) {
 }
 
 void Salida::correr() {
+    pausa = 0;
     if (hilo || !otro || !entrada || !alm) return;
     ResetEvent(alto);
     hilo = CreateThread(0, 0, arranca, this, 0, 0);
     if (hilo) SetThreadPriority(hilo, THREAD_PRIORITY_ABOVE_NORMAL);
 }
 
-void Salida::parar(bool del_todo) {
+void Salida::parar() {
     SetEvent(alto);
-    if (del_todo && alm) alm->Decommit();   // (suelta al hilo si espera un búfer)
-    if (hilo) { WaitForSingleObject(hilo, 5000); CloseHandle(hilo); hilo = 0; }
+    if (alm) alm->Decommit();             // (suelta al hilo si espera un búfer)
+    if (hilo) { WaitForSingleObject(hilo, INFINITE); CloseHandle(hilo); hilo = 0; }
 }
 
 static long long micros() {
@@ -736,6 +744,7 @@ void Salida::trabajar() {
     int linea = sale.w;
     timeBeginPeriod(1);                   // (si no, «esperar 1 ms» son 15)
     while (WaitForSingleObject(alto, 1) == WAIT_TIMEOUT) {
+        if (pausa) continue;
         long long t = micros();
         bool hay = l.hay(0, 0, 0), nueva = hay && l.cuantos() != visto;
         // «ultimo» avanza de «cada» en «cada», así que de media nunca se pasa de los fps pedidos

@@ -77,6 +77,7 @@ int main(int c, char **a) {
         g_n = 0;
         VA(mc->Run());
         Sleep((c > 5 ? atoi(a[5]) : 3) * 1000);
+        if (vuelta) { LONG n = g_n; VA(mc->Pause()); Sleep(400); n = g_n - n; VA(mc->Run()); Sleep(600); if (n > 3 || g_n < 10) { printf("la pausa: %ld\n", n); return 5; } }
         VA(mc->Stop());
         printf("  %ldx%ld %s: %ld imágenes, %.1f por segundo\n", b.biWidth, b.biHeight, q, g_n, g_n > 1 ? (g_n - 1) / (g_t1 - g_t0) : 0);
     }

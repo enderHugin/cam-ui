@@ -40,6 +40,22 @@ def envia(secs="30", w="1280", h="720", fps="30"):
     print("enviados", n, "FIN")
 
 
+def cambia(secs="12"):
+    """Cambia de tamaño cuatro veces por segundo, y envía a toda prisa: el programa que mira no se puede caer."""
+    import camui
+    t0, k, n = time.time(), 0, 0
+    while time.time() - t0 < float(secs):
+        w, h = ((1920, 1080), (320, 240), (1280, 720), (640, 1136))[k % 4]
+        f = np.full((h * 3 // 2, w), 40 + 30 * (k % 4), np.uint8)
+        cam, t1, k = camui.CamuiCam(w, h, 60), time.time(), k + 1
+        while time.time() - t1 < 0.25:
+            cam.send(f)
+            n += 1
+            time.sleep(0.004)
+        cam.close()
+    print("cambios de tamaño:", k, "| enviados", n)
+
+
 def rojo_azul(rgb, name):
     """La izquierda roja, la derecha azul, arriba del todo lo mismo que abajo."""
     h, w = rgb.shape[:2]
@@ -141,4 +157,4 @@ if __name__ == "__main__":
             rojo_azul(rgb_, p_)
             print(p_, k_, rgb_.shape[1::-1], "roja y azul OK")
     else:
-        {"envia": envia, "chrome": chrome}[sys.argv[1]](*sys.argv[2:])
+        {"envia": envia, "cambia": cambia, "chrome": chrome}[sys.argv[1]](*sys.argv[2:])
