@@ -482,7 +482,15 @@ try:
         print("   (este emulador no está en la red del PC: «Refrescar» no se prueba)")
     assert tap("Añadir a mano"), texts()
     time.sleep(1)
-    adb("shell", "input", "text", "10.0.2.2:{0}".format(port))
+    addr = "10.0.2.2:{0}".format(port)
+    adb("shell", "input", "text", addr)
+    for _i in range(3):                          # (el emulador a veces baila las teclas: se borra y se escribe otra vez)
+        time.sleep(1)
+        if addr in texts():
+            break
+        print("   mal escrito:", texts()[:4])
+        adb("shell", "input", "keyevent", *(["67"] * 30))
+        adb("shell", "input", "text", addr)
     assert tap("Buscar"), texts()
     assert until(lambda: me in texts() and "Conectar" in texts(), 30), texts()
     time.sleep(12)                               # (y sigue ahí, aunque no conteste a la red)
