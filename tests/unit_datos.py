@@ -72,11 +72,13 @@ class App:
     asked = []
     def _bg(self, *a): App.asked.append("actualizar")
     def show_news(self): App.asked.append("novedades")
+    def _store_watch(self): App.asked.append("preguntar a la tienda")
 camui.CamApp._updates_boot(App())
+import time; time.sleep(0.5)
 camui.CamApp.show_updates(App())
 print(App.asked)
 """, prog, CAMUI_DATA=data)
-    assert out == "['novedades']", out
+    assert out == "['preguntar a la tienda', 'novedades']", out
     print("3) en la tienda: ni se actualiza sola, ni instala paquetes, ni descarga «Duplicar pantalla»; enseña las novedades OK")
     # 5) las novedades
     txt = open(os.path.join(ROOT, "NOVEDADES.md"), encoding="utf-8").read()
