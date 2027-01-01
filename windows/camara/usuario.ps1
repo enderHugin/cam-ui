@@ -2,9 +2,13 @@
 param($py)
 $ErrorActionPreference = 'Continue'; $env:PYTHONUTF8 = '1'; $env:PYTHONPATH = 'C:\prueba'; $env:CAMUI_DATA = 'C:\prueba\datos'
 $script:mal = 0
+# (las variables vienen del usuario que lo lanza)
+$casa = [Environment]::GetFolderPath('UserProfile'); $env:USERPROFILE = $casa; $env:LOCALAPPDATA = "$casa\AppData\Local"; $env:APPDATA = "$casa\AppData\Roaming"
+$env:USERNAME = [Environment]::UserName; $env:TEMP = $env:TMP = 'C:\prueba\tmp'; New-Item -ItemType Directory -Force C:\prueba\tmp | Out-Null
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
 function Di($t) { $t | Out-File C:\prueba\salida.txt -Append -Encoding utf8 }
 function Bien($c, $t) { if ($c) { Di "ok    $t" } else { Di "FALLO $t"; $script:mal++ } }
-function Haz($que, $con) { $o = & $que @con 2>&1 | Out-String; $script:rc = $LASTEXITCODE; Di $o.TrimEnd() }
+function Haz($que, $con) { $o = & $que @con 2>&1 | ForEach-Object { "$_" } | Out-String; $script:rc = $LASTEXITCODE; Di $o.TrimEnd() }
 Di "usuario $env:USERNAME; administrador: $(([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators'))"
 foreach ($b in '64', '32') {
   $r = if ($b -eq '64') { 'System32' } else { 'SysWOW64' }
