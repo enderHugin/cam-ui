@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-CamWin32 GUI v2 - cámaras / multivista para Windows.
+cam-ui GUI v2 - cámaras / multivista para Windows.
 Backend FFmpeg (DirectShow) + GUI Tkinter.
 
 Novedades respecto a la v1
@@ -31,9 +31,9 @@ INTERFAZ
   * Temporizador/tamaño de la grabación, foto de la vista previa, atajos F5/F8/F9.
   * Detecta cámaras duplicadas (mismo nombre) usando el nombre alternativo de DirectShow.
 CÁMARA VIRTUAL (opcional)
-  * El mosaico se ofrece como cámara a Teams / Zoom / Meet: ffmpeg lo envía en RGB por un
-    socket local y pyvirtualcam lo pasa a la cámara virtual de OBS Studio (hay que tener OBS
-    instalado y «pip install pyvirtualcam»; la aplicación ofrece instalarlo). Solo vídeo.
+  * El mosaico se ofrece como cámara a Teams / Zoom / Meet: ffmpeg lo envía por un socket
+    local y cam-ui lo pasa a la cámara virtual de OBS Studio (hay que tener OBS instalado; en
+    Linux, v4l2loopback y pyvirtualcam). Solo vídeo.
 
 Uso:  python camui.py  |  pythonw camui.py  |  python camui.py list  |  python camui.py multi -h
 """
@@ -58,6 +58,7 @@ import http.server
 import http.client
 import urllib.parse
 import shlex
+import struct
 import shutil
 import tempfile
 import webbrowser
@@ -81,8 +82,81 @@ except ImportError:          # sin Tk: solo funciona la consola (y los tests)
     from PIL import Image
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONFIG = os.path.join(HERE, "config.json")
+# (pack 85) Una sola versión del programa, la que cumple lo que pide la Microsoft Store. Dentro de su paquete hay un
+# store.txt: ahí no se actualiza solo (lo hace la tienda) ni descarga programas (van dentro). Y en todas partes, los
+# datos van en la carpeta del usuario, no en la del programa.
+STORE = os.path.isfile(os.path.join(HERE, "store.txt"))
+
+
+def _data_dir():
+    """Dónde se guardan los ajustes, los móviles emparejados y los registros. En Windows, «cam-ui» en tu carpeta
+    personal: no en AppData, que para un programa de la tienda es una copia aparte que se borra al desinstalar."""
+    d = os.environ.get("CAMUI_DATA")
+    if d:
+        return os.path.abspath(d)
+    return os.path.join(os.path.expanduser("~"), "cam-ui") if os.name == "nt" else HERE
+
+
+DATA = _data_dir()
+# lo que se trae de donde se guardaba antes (junto al programa)
+DATA_FILES = ("config.json", "actualizacion.json", "phonecam_devices.json", "phonecam_cert.pem", "phonecam_key.pem",
+              "phonecam_ca_cert.pem", "phonecam_ca_key.pem")
+CONFIG = os.path.join(DATA, "config.json")
 DEF_DIR = os.path.join(HERE, "Capturas")
+
+
+def _windows_videos_dir():
+    """La carpeta «Vídeos» de este usuario (esté donde esté), y dentro, «cam-ui»."""
+    import ctypes
+    import uuid
+    d = ""
+    try:
+        g = (ctypes.c_ubyte * 16).from_buffer_copy(uuid.UUID("18989b1d-99b5-455b-841c-ab7c74e4ddfc").bytes_le)
+        out = ctypes.c_wchar_p()
+        if ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(g), 0, None, ctypes.byref(out)) == 0:
+            d = out.value or ""
+            ctypes.windll.ole32.CoTaskMemFree(out)
+    except Exception:
+        pass
+    return os.path.join(d or os.path.join(os.path.expanduser("~"), "Videos"), "cam-ui")
+
+
+def old_homes():
+    """Dónde guardaba sus datos antes: junto al programa (también el instalado de la web, si este es el de la tienda)."""
+    out = [HERE]
+    if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+        out.append(os.path.join(os.environ["LOCALAPPDATA"], "Programs", "cam-ui"))
+    return [d for i, d in enumerate(out) if os.path.normcase(d) != os.path.normcase(DATA) and d not in out[:i]]
+
+
+def bring_data(homes=None):
+    """La primera vez que se usa la carpeta de datos: copia los ajustes de donde estaban (los de allí se quedan, por si
+    vuelves atrás). Las grabaciones no se mueven; las nuevas van a Vídeos. De dónde los trajo, o None."""
+    os.makedirs(DATA, exist_ok=True)
+    if os.path.isfile(CONFIG):
+        return None
+    for home in (old_homes() if homes is None else homes):
+        if not os.path.isfile(os.path.join(home, "config.json")):
+            continue
+        for n in DATA_FILES[1:] + DATA_FILES[:1]:                    # (config.json, el último: es el que dice «ya está»)
+            src, dst = os.path.join(home, n), os.path.join(DATA, n)
+            if os.path.isfile(src) and not os.path.exists(dst):
+                shutil.copy2(src, dst + ".tmp")
+                os.replace(dst + ".tmp", dst)
+        return home
+    return None
+
+
+def rec_dir(d):
+    """La carpeta de grabaciones de los ajustes; si era la de junto al programa, ahora es la de Vídeos."""
+    if not d:
+        return DEF_DIR
+    k = os.path.normcase(os.path.abspath(d))
+    for home in old_homes():
+        h = os.path.normcase(os.path.abspath(home))
+        if k == h or k.startswith(h + os.sep):
+            return DEF_DIR
+    return d
 
 
 def _linux_videos_dir():
@@ -103,6 +177,8 @@ def _linux_videos_dir():
 if sys.platform.startswith("linux") and os.environ.get("CAMUI_TEST_HOME") is None and \
         os.path.isfile(os.path.join(HERE, "install_info.json")):
     DEF_DIR = _linux_videos_dir()             # (solo instalado; en las pruebas, como siempre)
+if os.name == "nt" and os.environ.get("CAMUI_TEST_HOME") is None:
+    DEF_DIR = _windows_videos_dir()
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 # (pack 67) versión para Linux: cámaras V4L2 y micros de PulseAudio (o PipeWire, que habla igual)
 # en vez de DirectShow; lo demás es el mismo programa. DEV_OS se puede cambiar en las pruebas.
@@ -116,11 +192,13 @@ UI_FONT, UI_FONT_SEMI, SEMI_WEIGHT, MONO_FONT = (
 
 # ---- actualizaciones: mismo sistema que widget-arena (huella sha256, copia de seguridad,
 # vuelta atrás, reinicio solo), adaptado a un único archivo -----------------------------
-APP_VERSION = "2026.12.26"            # ha de coincidir con el archivo VERSION del repositorio
-APP_PACK = 84                         # crece en cada actualización publicada: así se sabe qué es más nuevo
+APP_VERSION = "2027.01.01"            # ha de coincidir con el archivo VERSION del repositorio
+APP_PACK = 85                         # crece en cada actualización publicada: así se sabe qué es más nuevo
 UPDATE_BASE = "https://enderhugin.github.io/cam-ui/dl/"
-UPDATE_STATE = os.path.join(HERE, "actualizacion.json")
-UPDATE_BACKUPS = os.path.join(HERE, "backups_programa")
+PRIVACY_URL = "https://enderhugin.github.io/cam-ui/privacidad/"
+LICENSES_URL = "https://github.com/enderHugin/cam-ui/blob/main/LICENCIAS.md"
+UPDATE_STATE = os.path.join(DATA, "actualizacion.json")
+UPDATE_BACKUPS = os.path.join(DATA, "backups_programa")
 APP_FILE = os.path.abspath(__file__)
 # «vigilar sola, sin avisos» (casilla oculta del actualizador común): cada cuánto mira
 SILENT_WATCH_INTERVAL_MS = 60000
@@ -138,7 +216,7 @@ def _resolve_tool(name, env_var, default):
     return name  # confía en el PATH del sistema
 
 
-LOGFILE = os.path.join(HERE, "camui.log")
+LOGFILE = os.path.join(DATA, "camui.log")
 # Cada registro guarda solo un tramo: al arrancar (lo que incluye cada actualización, que
 # reinicia el programa) y al cambiar de día, camui.log se mueve a la carpeta «registros» con
 # el nombre del rango de horas que cubre y el pack que lo escribió -- p. ej.
@@ -263,12 +341,16 @@ def log_rotate_if_needed(now=None):
 
 
 def setup_logging():
-    """Registro en camui.log (junto al script) + volcado de pilas de TODOS los hilos si la
+    """Registro en camui.log (en la carpeta de datos) + volcado de pilas de TODOS los hilos si la
     interfaz se queda colgada (vigilante en CamApp._tick) o el proceso falla."""
     global _hang_fh, _log_ready, _log_handler, _log_day
     if _log_ready:
         return
-    prev = None
+    prev = came = None
+    try:
+        came = bring_data()
+    except OSError:
+        pass
     try:
         prev = _archive_log()                 # arranque (y, con él, cada actualización): nuevo
         h = logging.FileHandler(LOGFILE, mode="a", encoding="utf-8")
@@ -293,6 +375,9 @@ def setup_logging():
     log.info("=== CamWin32 v2 · pack %s | Python %s | %s | ffmpeg=%s | tk=%s | exe=%s", APP_PACK,
              sys.version.split()[0], sys.platform, FFMPEG, getattr(tk, "TkVersion", None),
              sys.executable)
+    log.info("datos en %s%s", DATA, " · de la tienda" if STORE else "")
+    if came:
+        log.info("ajustes traídos de %s", came)
     if prev:
         log.info("registro anterior guardado en %s", prev)
 
@@ -2306,7 +2391,7 @@ def remux_recording(src, dst, ffmpeg=None):
 
 
 # =====================================================================
-#  Cámara virtual (para videollamadas): ffmpeg -> socket local -> pyvirtualcam -> cámara de OBS
+#  Cámara virtual (para videollamadas): ffmpeg -> socket local -> cámara de OBS (ObsCam)
 # =====================================================================
 VCAM_SIZES = (("1280×720  (recomendado)", (1280, 720)), ("1920×1080", (1920, 1080)),
               ("854×480", (854, 480)))
@@ -2719,8 +2804,101 @@ def vcam_size_value(label):
     return VCAM_SIZES[0][1]
 
 
+# ---- (pack 85) La cámara virtual de OBS en Windows, directamente: ya no hace falta pyvirtualcam (cuya licencia, GPL 2,
+# no casa con las de otras piezas que van en el mismo paquete). La cámara que instala OBS lee las imágenes de un trozo de
+# memoria compartida con nombre: una cabecera con el tamaño y tres imágenes NV12 por turnos, cada una con su hora delante.
+OBS_VCAM_CLSID = "{A3FCE0F5-3493-419F-958A-ABA1250EC20B}"
+OBS_VCAM_MAP = "OBSVirtualCamVideo"
+
+
+def obs_vcam_registered():
+    """¿Está la cámara virtual de OBS registrada en este Windows?"""
+    try:
+        import winreg
+    except ImportError:
+        return False
+    for view in (getattr(winreg, "KEY_WOW64_64KEY", 0), getattr(winreg, "KEY_WOW64_32KEY", 0)):
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, "CLSID\\" + OBS_VCAM_CLSID + "\\InprocServer32", 0,
+                                winreg.KEY_READ | view) as k:
+                if os.path.isfile(os.path.expandvars(winreg.QueryValueEx(k, "")[0])):
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+class ObsCam:
+    """La cámara virtual de OBS, con lo que VirtualCam usa de una cámara de pyvirtualcam (device, send, close)."""
+    device = "OBS Virtual Camera"
+
+    class PixelFormat:
+        NV12 = "nv12"
+
+    FORMATS = (("NV12", "nv12", 1.5),)
+
+    def __init__(self, width, height, fps, fmt=None, _map=None):
+        w, h = int(width), int(height)
+        if w % 2 or h % 2:
+            raise RuntimeError("el tamaño de la cámara virtual tiene que ser par")
+        if _map is None:
+            if not obs_vcam_registered():
+                raise RuntimeError("OBS Virtual Camera not found: did you install OBS?")
+            if self._busy():
+                raise RuntimeError("la cámara virtual de OBS está en uso (in use): solo puede usarla un programa a la vez")
+        one = (32 + w * h * 3 // 2 + 31) // 32 * 32              # hora e imagen, de 32 en 32 bytes
+        self._at = [96 + k * one for k in range(3)]
+        size = 96 + 3 * one
+        if _map is None:
+            import mmap
+            _map = mmap.mmap(-1, size, tagname=OBS_VCAM_MAP)
+        self._map = _map
+        self._n = 0
+        head = struct.pack("<3I3I3I4xQ", 0, 0, 1, self._at[0], self._at[1], self._at[2], 0, w, h,
+                           int(1e7 / max(1.0, float(fps))))      # (turno, leída, estado: 1 empezando, 2 lista, 3 fin)
+        self._map[:96] = head.ljust(96, b"\0")
+
+    @staticmethod
+    def _busy():
+        import ctypes
+        k32 = ctypes.windll.kernel32
+        k32.OpenFileMappingW.restype = ctypes.c_void_p
+        h = k32.OpenFileMappingW(4, False, OBS_VCAM_MAP)
+        if h:
+            k32.CloseHandle(ctypes.c_void_p(h))
+        return bool(h)
+
+    def send(self, frame):
+        """frame: NV12 (alto × 1,5 filas de «ancho» bytes)."""
+        self._n += 1
+        at = self._at[self._n % 3]
+        data = frame.tobytes() if hasattr(frame, "tobytes") else bytes(frame)
+        struct.pack_into("<I", self._map, 0, self._n)
+        struct.pack_into("<Q", self._map, at, time.monotonic_ns())
+        self._map[at + 32:at + 32 + len(data)] = data
+        struct.pack_into("<2I", self._map, 4, self._n, 2)
+
+    def close(self):
+        m, self._map = self._map, None
+        if m is not None:
+            struct.pack_into("<I", m, 8, 3)
+            m.close()
+
+
+class _ObsCamModule:
+    """ObsCam con la forma del módulo pyvirtualcam."""
+    PixelFormat, FORMATS = ObsCam.PixelFormat, ObsCam.FORMATS
+
+    @staticmethod
+    def Camera(w, h, fps, fmt=None, **_k):
+        return ObsCam(w, h, fps, fmt)
+
+
 def load_pyvirtualcam():
-    """El módulo pyvirtualcam o None (no instalado / sin su parte nativa)."""
+    """Con qué se envía a la cámara virtual: en Windows, la de OBS directamente (ObsCam); en Linux, el módulo
+    pyvirtualcam, o None (no instalado / sin su parte nativa)."""
+    if os.name == "nt":
+        return _ObsCamModule
     try:
         import pyvirtualcam
         return pyvirtualcam
@@ -2730,7 +2908,7 @@ def load_pyvirtualcam():
 
 
 class VirtualCam:
-    """Recibe de ffmpeg fotogramas RGB por un socket local y los envía a la cámara virtual.
+    """Recibe de ffmpeg fotogramas (RGB, o NV12 con la de OBS) por un socket local y los envía a la cámara virtual.
     Tres hilos como mucho: aceptar la conexión, leer (SIEMPRE vacía el socket, para que ffmpeg
     nunca se bloquee y arrastre la grabación) y enviar (solo el último fotograma; si va lento
     se descartan los anteriores). La cámara virtual se queda abierta aunque ffmpeg se reinicie."""
@@ -2763,7 +2941,7 @@ class VirtualCam:
         if mod is None:
             raise ImportError("pyvirtualcam")
         cam, first = None, None
-        for name, pix, bpp in VCAM_FORMATS:
+        for name, pix, bpp in getattr(mod, "FORMATS", VCAM_FORMATS):
             fmt = getattr(mod.PixelFormat, name, None)
             if fmt is None:
                 continue
@@ -2790,6 +2968,10 @@ class VirtualCam:
         self._sender = threading.Thread(target=self._send_loop, args=(cam,), daemon=True)
         self._sender.start()
         log.info("cámara virtual abierta: %s %dx%d @%d (%s)", self.device, self.w, self.h, self.fps, self.pix)
+
+    def _shape(self):
+        """Cómo es un fotograma: alto × ancho × 3 (o 4), o en NV12 alto y medio × ancho."""
+        return (self.h * 3 // 2, self.w) if self.bpp == 1.5 else (self.h, self.w, self.bpp)
 
     def arm(self):
         """Prepara un socket de escucha para la próxima conexión de ffmpeg; devuelve su puerto."""
@@ -2847,7 +3029,7 @@ class VirtualCam:
 
     def _read(self, conn):
         w, h, bpp = self.w, self.h, self.bpp
-        fb = w * h * bpp
+        fb = int(w * h * bpp)
         while not self._closed:
             buf = bytearray(fb)
             mv = memoryview(buf)
@@ -2863,7 +3045,7 @@ class VirtualCam:
             self.received += 1
             if self.cam is None:
                 continue                       # cerrada: solo se vacía el socket
-            arr = np.frombuffer(buf, np.uint8).reshape((h, w, bpp))
+            arr = np.frombuffer(buf, np.uint8).reshape(self._shape())
             with self._lk:
                 if self._latest is not None:
                     self.dropped += 1          # el anterior no llegó a enviarse
@@ -2877,7 +3059,7 @@ class VirtualCam:
             self._ev.clear()
             with self._lk:
                 arr, self._latest = self._latest, None
-            if arr is None or arr.shape[0] != self.h or arr.shape[1] != self.w or arr.shape[2] != self.bpp:
+            if arr is None or arr.shape != self._shape():
                 continue
             try:
                 cam.send(arr)
@@ -5085,17 +5267,17 @@ PHONECAM_PAIR_TIMEOUT = 90             # sin escanear este QR de emparejamiento 
 # localStorage; la próxima vez que abra «/add», lo manda solo y entra directo, sin que nadie
 # tenga que mirar la pantalla del PC otra vez. Se guarda aparte del resto de la configuración
 # (no en config.json) para poder "olvidar" uno sin tocar nada más.
-PHONECAM_DEVICES_FILE = os.path.join(HERE, "phonecam_devices.json")
+PHONECAM_DEVICES_FILE = os.path.join(DATA, "phonecam_devices.json")
 PHONECAM_RESUME_S = 12 * 3600    # (pack 73) un móvil que mandaba al cerrar cam-ui puede seguir al reabrirlo
-PHONECAM_CERT_FILE = os.path.join(HERE, "phonecam_cert.pem")
-PHONECAM_KEY_FILE = os.path.join(HERE, "phonecam_key.pem")
+PHONECAM_CERT_FILE = os.path.join(DATA, "phonecam_cert.pem")
+PHONECAM_KEY_FILE = os.path.join(DATA, "phonecam_key.pem")
 # CA local (ver _phonecam_ensure_ca): firma el certificado de arriba en vez de que se firme a sí
 # mismo -- eso es lo único que permite que un iPhone/iPad llegue a confiar en él de verdad (ver
 # el comentario junto a PhoneCamCertDialog). Se genera una sola vez y, a diferencia del
 # certificado de arriba, nunca se regenera sola (si cambiara, cualquiera que ya la hubiera
 # instalado en un móvil tendría que repetirlo -- por eso se guarda aparte y para siempre).
-PHONECAM_CA_CERT_FILE = os.path.join(HERE, "phonecam_ca_cert.pem")
-PHONECAM_CA_KEY_FILE = os.path.join(HERE, "phonecam_ca_key.pem")
+PHONECAM_CA_CERT_FILE = os.path.join(DATA, "phonecam_ca_cert.pem")
+PHONECAM_CA_KEY_FILE = os.path.join(DATA, "phonecam_ca_key.pem")
 PHONECAM_CA_DAYS = 3650        # la CA no tiene límite de validez según Apple -- solo el de abajo
 PHONECAM_LEAF_DAYS = 800       # <= 825 días: lo que exige iOS 13+/macOS 10.15+ en un cert de servidor
                                 # (soporte.apple.com/103769), o Safari deja de confiar en él sin más
@@ -7537,6 +7719,8 @@ def uxplay_current():
 def uxplay_download(say=lambda done, total: None):
     """Descarga el UxPlay de Windows y lo pone junto a camui.py. Lanza una excepción si algo no cuadra; el
     que hubiera antes no se toca hasta que el nuevo está entero y comprobado. UxPlay no puede estar en marcha."""
+    if STORE:
+        raise ValueError("tenía que venir dentro del programa: prueba a repararlo en Ajustes > Aplicaciones")
     import urllib.request
     import zipfile
     try:
@@ -7591,7 +7775,7 @@ def uxplay_env():
                GST_PLUGIN_SYSTEM_PATH_1_0=os.path.join(d, "gst"), GST_PLUGIN_SYSTEM_PATH=os.path.join(d, "gst"),
                GST_PLUGIN_SCANNER_1_0=os.path.join(d, "gst-plugin-scanner.exe"),
                GST_PLUGIN_SCANNER=os.path.join(d, "gst-plugin-scanner.exe"),
-               GST_REGISTRY_1_0=os.path.join(d, "piezas.bin"), GST_REGISTRY=os.path.join(d, "piezas.bin"),
+               GST_REGISTRY_1_0=os.path.join(DATA, "piezas.bin"), GST_REGISTRY=os.path.join(DATA, "piezas.bin"),
                UXPLAY_QUIT_ON_STDIN_EOF="1")
     return env
 
@@ -11682,7 +11866,7 @@ KOFI_SHOW = "ko-fi.com/jaimeluisolguinmesina"
 ABOUT_TAGLINE = "Tus cámaras y micrófonos, sincronizados y en un solo vídeo."
 ABOUT_CHIPS = (("Multivista", "Encuadre por cámara", "Color en vivo"),
                ("Audio L/R", "Sincronía A/V", "Grabación segura"))
-ABOUT_ASK = "Si CamWin32 te ahorra tiempo, invítame a un café y ayúdame a seguir mejorándola."
+ABOUT_ASK = "Si cam-ui te ahorra tiempo, invítame a un café y ayúdame a seguir mejorándola."
 ABOUT_BTN = "☕   Invítame a un café en Ko-fi"
 ABOUT_CREDIT = "Hecho con cariño por Jaime Luis Olguín Mesina"
 
@@ -11712,7 +11896,7 @@ class AboutDialog:
         self._phase_seed = [(i * 1.37, 0.4 + 0.23 * i) for i in range(7)]
         top = self.top = tk.Toplevel(parent)
         top.withdraw()
-        top.title("Acerca de CamWin32")
+        top.title("Acerca de cam-ui")
         top.overrideredirect(True)
         key = "#010203"
         top.configure(bg=key)
@@ -12029,7 +12213,7 @@ class AboutDialog:
         T((x0 + x1) / 2, y1 - 22, text="M    1/60    F1.8    ISO 400    WB 5600K", fill=_hx(A),
           font=F["mono"])
         # ---- texto de la tarjeta ----
-        T(W / 2, 297, text="CamWin32", fill="#ffffff", font=F["title"])
+        T(W / 2, 297, text="cam-ui", fill="#ffffff", font=F["title"])
         T(W / 2, 327, text=" ".join("MULTICAM · AUDIO · SYNC"), fill=_hx(A), font=F["mono_s"])
         L(60, 349, W - 60, 349, fill="#262a31")
         cv.create_text(W / 2, 375, text=ABOUT_TAGLINE, fill="#d3d7dd", font=F["tag"], width=370,
@@ -12159,6 +12343,36 @@ def startup_supported():
     return DEV_OS in ("windows", "linux")
 
 
+def store_startup(want=None):
+    """(tienda) El arranque con Windows es una tarea declarada en el paquete (StartupTask). want: True, False o None
+    (solo mirar). Devuelve si queda puesto. Si lo apagaste en Windows, un programa no puede volver a encenderlo: se
+    abre esa pantalla de Ajustes."""
+    res = [False]
+
+    def go():
+        try:
+            import asyncio
+            from winrt.windows.applicationmodel import StartupTask, StartupTaskState as E
+            on = (E.ENABLED, E.ENABLED_BY_POLICY)
+
+            async def f():
+                t = await StartupTask.get_async(STARTUP_NAME)
+                if want is True and t.state not in on:
+                    if await t.request_enable_async() == E.DISABLED_BY_USER:
+                        os.startfile("ms-settings:startupapps")
+                elif want is False:
+                    t.disable()
+                t = await StartupTask.get_async(STARTUP_NAME)
+                res[0] = t.state in on
+            asyncio.run(f())
+        except Exception as e:
+            log.warning("arranque con Windows (tienda): %r", e)
+    th = threading.Thread(target=go, daemon=True)
+    th.start()
+    th.join(8)
+    return res[0]
+
+
 def startup_get():
     """True si cam-ui está puesto para iniciarse con Windows y, además, apunta a este mismo
     archivo (si se movió o se reinstaló en otra carpeta, cuenta como que no está puesto: al
@@ -12171,6 +12385,8 @@ def startup_get():
                 "Hidden=true" not in txt
         except OSError:
             return False
+    if STORE:
+        return store_startup()
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_KEY) as k:
@@ -12198,6 +12414,10 @@ def startup_set(on):
             return True, ""
         except OSError as e:
             return False, str(e)
+    if STORE:
+        if store_startup(on) == on:
+            return True, ""
+        return False, "está apagado en Windows: enciéndelo en Ajustes > Aplicaciones > Inicio" if on else "Windows no ha dejado"
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, STARTUP_KEY, 0, winreg.KEY_SET_VALUE) as k:
@@ -12211,6 +12431,28 @@ def startup_set(on):
         return True, ""
     except Exception as e:
         return False, str(e)
+
+
+def news_lines(txt, packs=12):
+    """NOVEDADES.md, para enseñarlo: [(tipo, línea)], con cada punto en una sola línea. tipo: "h" (versión), "li", "li2"
+    o "p". Solo las últimas versiones."""
+    out, n = [], 0
+    for ln in txt.replace("\r", "").split("\n"):
+        t = ln.strip().replace("`", "")
+        if ln.startswith("## "):
+            n += 1
+            if n > packs:
+                break
+            out.append(["h", t[3:]])
+        elif not n or not t:
+            continue
+        elif t.startswith("- "):
+            out.append(["li2" if ln.startswith("  ") else "li", "• " + t[2:]])
+        elif out and out[-1][0] != "h":
+            out[-1][1] += " " + t
+        else:
+            out.append(["p", t])
+    return [tuple(x) for x in out]
 
 
 def _has_module(name):
@@ -12264,6 +12506,8 @@ def x11_tray_present():
 
 def pip_install(pkg, timeout=240):
     """Instala un paquete con el mismo Python. Devuelve (ok, mensaje)."""
+    if STORE:
+        return False, "Tenía que venir dentro del programa. Prueba a repararlo en Ajustes > Aplicaciones."
     exe = sys.executable or "python"
     if exe.lower().endswith("pythonw.exe"):
         cand = exe[:-len("pythonw.exe")] + "python.exe"
@@ -13620,7 +13864,7 @@ class CamApp:
         self._arm_watchdog(force=True)
         log.info("init: inicio")
         root.report_callback_exception = self._cb_exception
-        root.title("{0} · pack {1} · cámaras / multivista".format("CamWin32" if os.name == "nt" else "cam-ui", APP_PACK))
+        root.title("cam-ui · pack {0} · cámaras / multivista".format(APP_PACK))
         if os.name != "nt":                   # (Linux) el icono de la ventana y de la barra de tareas
             try:
                 from PIL import ImageTk
@@ -14234,7 +14478,7 @@ class CamApp:
             pystray.MenuItem("Iniciar con " + SYS_NAME, post("startup"),
                              checked=lambda item: app.startup_on),
             pystray.MenuItem("Reiniciar cámaras (pánico)", post("panic")),
-            pystray.MenuItem("Buscar actualizaciones...", post("update")),
+            pystray.MenuItem("Novedades..." if STORE else "Buscar actualizaciones...", post("update")),
             pystray.MenuItem("Salir", post("quit")))
         bare = not getattr(pystray.Icon, "HAS_MENU", True)
         if bare:
@@ -14246,7 +14490,7 @@ class CamApp:
             self._tray_none = False
             menu = pystray.Menu(pystray.MenuItem("Menú", post("menu"), default=True, visible=False))
         try:
-            icon = pystray.Icon("camwin32", make_tray_image(False), "CamWin32" if os.name == "nt"
+            icon = pystray.Icon("camwin32", make_tray_image(False), "cam-ui" if os.name == "nt"
                                 else "cam-ui", menu)
             try:
                 icon.title += " · pack {0}".format(APP_PACK)
@@ -14307,7 +14551,8 @@ class CamApp:
             m.add_checkbutton(label="Iniciar con " + SYS_NAME, variable=self._tray_vars[1],
                               command=lambda: q.append(("startup", None)))
         m.add_command(label="Reiniciar cámaras (pánico)", command=lambda: q.append(("panic", None)))
-        m.add_command(label="Buscar actualizaciones...", command=lambda: q.append(("update", None)))
+        m.add_command(label="Novedades..." if STORE else "Buscar actualizaciones...",
+                      command=lambda: q.append(("update", None)))
         m.add_command(label="Salir", command=lambda: q.append(("quit", None)))
         x, y = self.root.winfo_pointerxy()
         try:
@@ -14508,7 +14753,9 @@ class CamApp:
     # Ctrl+Shift+Alt+F12 que en los demás programas; ver pyi_update.tk_install)
     def _updates_boot(self):
         """Al arrancar: prepara el actualizador (en segundo plano por si una instalación muy
-        antigua tuviera que bajarse pyi_update.py) y lo deja montado."""
+        antigua tuviera que bajarse pyi_update.py) y lo deja montado. En la tienda, nada: lo actualiza ella."""
+        if STORE:
+            return
         def work():
             try:
                 _pyi_update_module()
@@ -14537,7 +14784,46 @@ class CamApp:
             self._upd_ctl = ctl
         return ctl
 
+    def show_news(self):
+        """Las novedades de cada versión (NOVEDADES.md, que va en el paquete de la tienda)."""
+        try:
+            with open(os.path.join(HERE, "NOVEDADES.md"), encoding="utf-8") as f:
+                txt = f.read()
+        except OSError:
+            self._open_url("https://github.com/enderHugin/cam-ui/blob/main/NOVEDADES.md")
+            return None
+        top = tk.Toplevel(self.root)
+        top.title("Novedades de cam-ui · pack {0}".format(APP_PACK))
+        top.configure(bg=BG)
+        top.transient(self.root)
+        frm = ttk.Frame(top)
+        frm.pack(fill="both", expand=True, padx=14, pady=12)
+        box = tk.Text(frm, width=92, height=30, wrap="word", bg=PANEL, fg=FG, bd=0, padx=14, pady=10,
+                      font=(UI_FONT, 10), highlightthickness=0)
+        bar = ttk.Scrollbar(frm, command=box.yview)
+        box.config(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        box.pack(side="left", fill="both", expand=True)
+        box.tag_configure("h", font=(UI_FONT_SEMI, 13), spacing1=14, spacing3=4)
+        box.tag_configure("b", font=(UI_FONT_SEMI, 10))
+        box.tag_configure("li", lmargin1=8, lmargin2=22, spacing1=2)
+        box.tag_configure("li2", lmargin1=26, lmargin2=40, spacing1=1)
+        for kind, line in news_lines(txt):
+            for k, part in enumerate(line.split("**")):
+                box.insert("end", part, (kind, "b") if k % 2 else (kind,))
+            box.insert("end", "\n")
+        box.config(state="disabled")
+        ttk.Button(top, text="Cerrar", command=top.destroy).pack(anchor="e", padx=14, pady=(0, 12))
+        top.bind("<Escape>", lambda e: top.destroy())
+        try:
+            _center_over(top, self.root)
+        except Exception:
+            pass
+        return top
+
     def show_updates(self, *_a, check=True):
+        if STORE:                               # (las versiones nuevas las pone la tienda)
+            return self.show_news()
         try:
             return self._updates_ctl().show(check=check)
         except Exception as e:
@@ -14597,7 +14883,7 @@ class CamApp:
         self.v_container = t(value=c.get("container", "mp4"))
         self.v_sync = t(value=_pair_label(SYNCS, c.get("sync", "clock")))
         self.v_hub = tk.BooleanVar(value=hub_from_cfg(c))
-        self.v_dir = t(value=c.get("dir", DEF_DIR))
+        self.v_dir = t(value=rec_dir(c.get("dir")))
         self.v_name = t(value=c.get("name", "Multivista"))
         vs = (self._cfg.get("vcam") or {}).get("size") if isinstance(self._cfg.get("vcam"), dict) else None
         try:
@@ -15126,11 +15412,24 @@ class CamApp:
                           command=self.toggle_startup)
 
     def _menu_help(self, m):
-        m.add_command(label="Novedades y actualizaciones…", command=self.show_updates)
+        m.add_command(label="Novedades…" if STORE else "Novedades y actualizaciones…", command=self.show_updates)
         m.add_command(label="Página de cam-ui", command=lambda: self._open_url(
             UPDATE_BASE.rsplit("/dl/", 1)[0] + "/"))
+        m.add_command(label="Privacidad", command=lambda: self._open_url(PRIVACY_URL))
+        m.add_command(label="Licencias de lo que lleva dentro", command=self._open_licenses)
         m.add_separator()
         m.add_command(label="Acerca de cam-ui…", command=self.show_about)
+
+    def _open_licenses(self):
+        """Las licencias de las piezas ajenas: las del paquete, o la lista en la web."""
+        d = os.path.join(HERE, "licencias")
+        if os.name == "nt" and os.path.isdir(d):
+            try:
+                os.startfile(d)
+                return
+            except OSError as e:
+                log.info("licencias: %r", e)
+        self._open_url(LICENSES_URL)
 
     def _use_cam(self, lab):
         """Marca esa cámara (pantalla...) y la pone en el mosaico."""
@@ -17949,11 +18248,12 @@ class CamApp:
         # no dejar entradas "Sin señal" huérfanas la próxima vez que se abra el programa.
         cfg["net_cams"] = {lab: d for lab, d in self.net_cams.items()
                            if not d.get("phone") and not d.get("lan")}
-        try:
-            with open(CONFIG, "w", encoding="utf-8") as f:
+        try:                                    # (entero o nada: que un apagón no lo deje a medias)
+            with open(CONFIG + ".tmp", "w", encoding="utf-8") as f:
                 json.dump(cfg, f, ensure_ascii=False, indent=2)
-        except Exception:
-            pass
+            os.replace(CONFIG + ".tmp", CONFIG)
+        except Exception as e:
+            log.warning("no se han podido guardar los ajustes: %r", e)
 
     def _pick_dir(self):
         d = filedialog.askdirectory(initialdir=self.v_dir.get() or DEF_DIR)
@@ -18861,7 +19161,9 @@ class CamApp:
             kind = "install"
             txt = ("Para ofrecer el mosaico como una cámara más (Teams, Zoom, Meet…) se usa la "
                    "cámara virtual de OBS Studio, y no está instalado en este PC.\n\n"
-                   "OBS Studio es gratis. Se instala una vez y no hace falta abrirlo.")
+                   "OBS Studio es gratis. Se instala una vez y no hace falta abrirlo." + (
+                       " Descárgalo de su página y, cuando lo tengas, vuelve a pulsar «Cámara virtual»."
+                       if STORE else ""))
         elif missing and reg and not tried:
             kind = "register"
             txt = ("OBS Studio está instalado, pero su cámara virtual no está registrada en Windows "
@@ -19000,7 +19302,7 @@ class CamApp:
         close.pack(side="right")
         top.protocol("WM_DELETE_WINDOW", lambda: (stop.set(), top.destroy()))
         if kind == "install":
-            if winget_exe() or not platform_arm():
+            if not STORE and (winget_exe() or not platform_arm()):
                 acts.append(ttk.Button(btns, text="Instalar OBS Studio", style="Accent.TButton",
                                        command=install))
             acts.append(ttk.Button(btns, text="Abrir la página de descarga", command=web))
@@ -19611,8 +19913,8 @@ class CamApp:
                     "nada en él. Mientras esto esté encendido, cualquiera de tu wifi puede enviar su "
                     "pantalla; se queda encendido hasta que lo apagues aquí.").format(self.airplay.name) + (
                     "\n\nLa primera vez, Windows puede preguntar si «uxplay» puede usar la red: di que sí "
-                    "(«Permitir»)." if win else ""))
-                if win:
+                    "(«Permitir»)." if win and not STORE else ""))
+                if win and not STORE:            # (el paquete de la tienda ya trae el permiso del cortafuegos)
                     fw.config(command=firewall)
                     fw.pack(side="left", padx=(8, 0))
                 act.config(text="Apagar", style="TButton", command=turn_off)
@@ -20501,7 +20803,7 @@ class CamApp:
             self._sync_result = why
             self._sync_ui(force=True)
             return
-        tmpdir, why = roomy_tmp("camui_sincronizar_", SYNC_ROOM, self.v_dir.get(), HERE, os.path.expanduser("~"))
+        tmpdir, why = roomy_tmp("camui_sincronizar_", SYNC_ROOM, self.v_dir.get(), DATA, os.path.expanduser("~"))
         if tmpdir is None:
             log.warning("sincronizar: %s", why)
             b.set("error", why)
@@ -21239,7 +21541,7 @@ def cli_modes(args):
 
 
 def cli_preview(args):
-    cmd = [FFPLAY, "-hide_banner", "-window_title", "CamWin32 - " + args.device]
+    cmd = [FFPLAY, "-hide_banner", "-window_title", "cam-ui - " + args.device]
     cmd += _dshow_in(args.device, args.size, args.fps)
     print("[Vista] {0}  (cierra la ventana para salir)".format(args.device))
     return subprocess.call(cmd)
@@ -21344,7 +21646,7 @@ def cli_menu(args):
         if not devs:
             print("No se detectaron cámaras de vídeo.")
             return 1
-        print("\n===== CamWin32 =====")
+        print("\n===== cam-ui =====")
         for i, d in enumerate(devs, 1):
             print("  {0}) {1}".format(i, d["label"]))
         print("  M) GRABAR MULTIVISTA (las {0} cámaras en un vídeo)".format(len(devs)))
@@ -21379,7 +21681,7 @@ def _add_common(sp):
 
 def _build_parser():
     p = argparse.ArgumentParser(prog="camui.py",
-                                description="CamWin32 - cámaras / multivista (GUI + consola)")
+                                description="cam-ui - cámaras / multivista (GUI + consola)")
     p.add_argument("--version", action="version", version="cam-ui pack {0} ({1})".format(APP_PACK, APP_VERSION))
     sub = p.add_subparsers(dest="cmd")
     sub.add_parser("gui", help="Abrir la interfaz gráfica (por defecto)").set_defaults(func=None)

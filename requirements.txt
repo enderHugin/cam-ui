@@ -3,7 +3,7 @@ Pillow
 cryptography     # certificado autofirmado para «Cámara del móvil» (HTTPS, hace falta para la cámara)
 # opcionales
 pystray          # icono en la bandeja (modos normal / compacto / mini)
-pyvirtualcam     # cámara virtual para videollamadas (requiere OBS Studio instalado)
+pyvirtualcam; sys_platform == "linux"   # cámara virtual para videollamadas (en Windows no hace falta: ver ObsCam)
 pygrabber        # plan B para listar cámaras si ffmpeg no las detecta
 qrcode           # código QR de «Cámara del móvil», tanto el de «/add» como el de cada emparejamiento
                  # nuevo (sin él, solo queda la dirección en texto, incómoda de teclear a mano)

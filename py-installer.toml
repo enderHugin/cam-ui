@@ -23,7 +23,7 @@ png = "assets/cam-ui.png"   # Linux (menú de aplicaciones)
 required = ["numpy", "pillow"]
 optional = [
   { pkg = "pystray", why = "sin el no habra icono de bandeja" },
-  { pkg = "pyvirtualcam", why = "sin el no habra camara virtual" },
+  { pkg = "pyvirtualcam; sys_platform == 'linux'", why = "sin el no habra camara virtual en Linux" },
   { pkg = "cryptography", why = "sin el no funcionara la camara del movil por el navegador" },
   { pkg = "qrcode", why = "el emparejamiento de la camara del movil se vera solo como texto, sin codigo QR" },
 ]
@@ -32,6 +32,7 @@ optional = [
 code = "import numpy, PIL, tkinter; tkinter.Tcl()"
 
 [data]
+# (pack 85) los datos van en la carpeta del usuario: %USERPROFILE%\\cam-ui y Videos\\cam-ui. Aqui solo quedan los de antes:
 # al desinstalar sin borrar datos, se conserva esto
 keep = ["config.json", "Capturas", "camui.log", "actualizacion.json", "backups_programa"]
 
