@@ -8,12 +8,13 @@
 # Para probar (prueba_emulador.py): WEB=http://... de dónde se actualiza, y VERSION="9.9 900".
 set -euo pipefail
 OUT="$(realpath -m "${1:-cam-ui-pantalla.apk}")"
+CLAVE="${CLAVE:+$(realpath "$CLAVE")}"
+BUNDLETOOL="${BUNDLETOOL:+$(realpath "$BUNDLETOOL")}"
 cd "$(dirname "$0")"
 : "${ANDROID_HOME:?falta ANDROID_HOME}"
 BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
 JAR="$ANDROID_HOME/platforms/android-36/android.jar"
-TIENDA=false; case "$OUT" in *.aab) TIENDA=true; : "${BUNDLETOOL:?falta BUNDLETOOL (bundletool.jar)}"; BUNDLETOOL="$(realpath "$BUNDLETOOL")";; esac
-CLAVE="${CLAVE:+$(realpath "$CLAVE")}"
+TIENDA=false; case "$OUT" in *.aab) TIENDA=true; : "${BUNDLETOOL:?falta BUNDLETOOL (bundletool.jar)}";; esac
 WEB="${WEB:-https://enderhugin.github.io/cam-ui/}"
 V="${VERSION:-$(cat VERSION)}"; VN="${V%% *}"; VC="${V##* }"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT

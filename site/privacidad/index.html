@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<!-- index.html -->
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Privacidad de cam-ui</title>
+<meta name="description" content="Qué hace cam-ui con tus cámaras, tus micrófonos y tu pantalla, qué sale de tu equipo y cómo borrarlo.">
+<link rel="canonical" href="https://enderhugin.github.io/cam-ui/privacidad/">
+<style>:root{color-scheme:light dark}body{font:17px/1.6 system-ui,sans-serif;max-width:44rem;margin:0 auto;padding:32px 20px 60px;background:light-dark(#eef2f5,#141b23);color:light-dark(#101b26,#e7edf2)}h1{font-size:30px;line-height:1.2}h2{font-size:21px;margin-top:34px}a{color:light-dark(#0a6f82,#4cc3d6)}table{border-collapse:collapse;width:100%}td,th{text-align:left;vertical-align:top;padding:9px 12px 9px 0;border-bottom:1px solid light-dark(#bcc8d2,#2d3946)}hr{border:0;border-top:1px solid light-dark(#bcc8d2,#2d3946);margin:48px 0}</style></head><body>
+<h1>Privacidad de cam-ui y de «cam-ui pantalla»</h1>
+<p>La imagen de tus cámaras, el sonido de tus micrófonos y lo que se ve en tu pantalla se quedan en tus equipos. No pasan por ningún servidor de cam-ui, porque no existe ninguno. No hay cuenta, ni anuncios, ni seguimiento de lo que haces.</p>
+<p>Esta página vale para el programa de ordenador (cam-ui) y para la app de Android (cam-ui pantalla).</p>
+
+<h2>Qué usa, y para qué</h2>
+<table>
+<tr><th>Qué</th><th>Para qué</th><th>Adónde va</th></tr>
+<tr><td>Cámaras y micrófonos del PC</td><td>Verlos juntos y grabarlos</td><td>A los vídeos que guardas en tu PC. También a la cámara virtual y a tu red, solo si enciendes esas funciones.</td></tr>
+<tr><td>Cámara y micrófono del móvil</td><td>Usar el móvil como una cámara más</td><td>Del móvil al cam-ui de tu PC que tú elijas, por tu wifi y cifrado.</td></tr>
+<tr><td>Pantalla del móvil y sonido de sus apps</td><td>Enseñar el móvil dentro del vídeo</td><td>Igual. Android pregunta cada vez antes de empezar, y un aviso fijo dice que se está compartiendo.</td></tr>
+<tr><td>Red local</td><td>Encontrar los cam-ui de tu casa</td><td>Mensajes dentro de tu red con el nombre del PC y la versión.</td></tr>
+</table>
+<p>La cámara, el micrófono y la pantalla del móvil solo se envían después de pulsar el botón para compartirlos, y se paran con «Detener».</p>
+
+<h2>Cuándo se conecta a internet</h2>
+<table>
+<tr><th>Para qué</th><th>Con quién</th><th>Qué se envía</th></tr>
+<tr><td>Buscar versiones nuevas. Las versiones de la Microsoft Store y de Google Play no lo hacen: las pone al día la tienda.</td><td>GitHub</td><td>Una petición de descarga normal. No lleva tus datos ni un número de equipo.</td></tr>
+<tr><td>Instalar OBS Studio, si lo pides (no en la versión de la tienda)</td><td>GitHub</td><td>Una petición de descarga normal.</td></tr>
+<tr><td>El botón de Chromecast, al abrir en un navegador la página «En la red»</td><td>Google</td><td>El navegador descarga de Google el programa que hace funcionar ese botón.</td></tr>
+<tr><td>Las cámaras de red y emisiones que tú añadas</td><td>La dirección que escribas</td><td>Lo mismo que al abrirla en un reproductor.</td></tr>
+</table>
+<p>Como en cualquier conexión, quien está al otro lado ve la dirección IP desde la que te conectas y aplica su propia política.</p>
+
+<h2>Lo que ve quien está en tu red</h2>
+<p>«En la red» enseña el mosaico a cualquiera que esté en tu misma wifi, sin contraseña. Está apagado hasta que lo enciendes. «Duplicar pantalla» deja que los iPhone y iPad de tu wifi envíen su pantalla al PC mientras está encendido. Para que un móvil nuevo entre como cámara hay que decir que sí en el PC, leer un código que sale en su pantalla o saber la contraseña que hayas puesto.</p>
+
+<h2>Qué se guarda, y cómo borrarlo</h2>
+<ul>
+<li><b>En el PC</b>: los ajustes, la lista de móviles permitidos y un registro para encontrar fallos, con nombres de cámaras y direcciones de tu red. En Windows están en la carpeta <b>cam-ui</b> de tu carpeta personal; las grabaciones, en <b>Vídeos\cam-ui</b>. Se conservan al desinstalar, para que no pierdas tus vídeos. Borra esas carpetas si no las quieres.</li>
+<li><b>En el móvil</b>: los cam-ui a los que te has conectado y los ajustes de la app. «Olvidar» quita uno; al desinstalar la app se borra todo.</li>
+</ul>
+<p>El registro no se envía solo. Si avisas de un fallo y quieres adjuntarlo, lo haces tú.</p>
+
+<h2>Menores</h2>
+<p>Ni el programa ni la app piden datos personales a nadie, tampoco a menores.</p>
+<h2>Contacto</h2>
+<p>enderHugin, en <a href="https://github.com/enderHugin/cam-ui/issues">la página del proyecto</a>.</p>
+<p>Última actualización: 1 de enero de 2027.</p>
+<hr>
+<div lang="en"><h2>Privacy, in short</h2>
+<p>This policy covers cam-ui (Windows, Linux) and the Android app “cam-ui pantalla”, both by enderHugin. Camera video, microphone audio and screen contents stay on your own devices: there is no cam-ui server, no account, no ads and no usage tracking.</p>
+<p>The phone app sends its camera, microphone, screen and app audio only to the cam-ui computer you choose, over your local network and encrypted (TLS), only after you tap the share button, and until you tap “Detener” (stop). Android shows its own permission prompt and a permanent notification while sharing.</p>
+<p>Internet connections: GitHub, for update checks and the optional OBS Studio download (the Microsoft Store and Google Play versions do neither); Google, for the Chromecast button when you open the “En la red” page in a browser; and any network camera address you add. “En la red” (off by default) shows the mosaic to anyone on your Wi-Fi.</p>
+<p>Settings, the list of allowed phones and a troubleshooting log are kept in the <b>cam-ui</b> folder of your Windows user folder, and recordings in <b>Videos\cam-ui</b>; they remain after uninstalling, so delete those folders if you no longer want them. On the phone, uninstalling the app removes everything. Nothing is collected from anyone, children included. Contact: <a href="https://github.com/enderHugin/cam-ui/issues">project page</a>.</p></div>
+</body></html>
