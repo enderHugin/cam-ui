@@ -14,16 +14,19 @@ import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import urllib.request
 import zipfile
 
 PY = '3.12.10'
-DEPS = ['numpy', 'Pillow', 'cryptography', 'qrcode', 'pystray', 'certifi', 'winrt-runtime', 'winrt-Windows.ApplicationModel',
-        'winrt-Windows.Foundation', 'winrt-Windows.Foundation.Collections']
+# (con su versión: lo que se prueba es lo que se envía)
+DEPS = ['numpy==2.6.0', 'pillow==13.0.0', 'cryptography==51.0.1', 'cffi==2.1.1', 'pycparser==3.13', 'qrcode==8.3.1', 'colorama==0.4.6',
+        'pystray==0.19.5', 'six==1.17.0', 'certifi==2026.11.20', 'typing_extensions==4.16.0', 'winrt-runtime==4.2.1'] + [
+        'winrt-Windows.%s==4!10.0.28000.3231' % n for n in ('ApplicationModel', 'Foundation', 'Foundation.Collections', 'Storage.Streams')]
 # el «essentials» de gyan.dev: el mismo que pone el instalador de la web
 FF = '9.1'
 FF_URL = 'https://github.com/GyanD/codexffmpeg/releases/download/%s/ffmpeg-%s-essentials_build.zip' % (FF, FF)
-FF_SHA = ''
+FF_SHA = 'b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd'
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.dirname(os.path.dirname(AQUI))
 
@@ -111,6 +114,11 @@ def programa(app, lic):
     with open(z, 'rb') as f:
         assert hashlib.sha256(f.read()).hexdigest() == sha
     zipfile.ZipFile(z).extractall(app)
+    # (su código, suelto: el examen de la tienda no quiere archivos comprimidos dentro)
+    src = os.path.join(app, 'uxplay', 'licencias', 'uxplay-fuente.tar.gz')
+    with tarfile.open(src) as t:
+        t.extractall(os.path.join(app, 'uxplay', 'licencias', 'fuente'), filter='data')
+    os.remove(src)
     with open(os.path.join(app, 'uxplay', 'huella.txt'), 'w') as f:
         f.write(sha)
     # ffmpeg

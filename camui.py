@@ -1044,6 +1044,8 @@ def list_video_pygrabber():
     try:
         from pygrabber.dshow_graph import FilterGraph
         return [{"name": n, "alt": None} for n in FilterGraph().get_input_devices()]
+    except ImportError:
+        return []                               # (el de la tienda no lo lleva: se fía de ffmpeg)
     except Exception as e:
         log.error("pygrabber fallo: %r", e)
         return []
@@ -7904,7 +7906,8 @@ class AirPlayReceiver:
                       "tcpclientsink host=127.0.0.1 port={1} async=false".format(AIRPLAY_RATE, aport)]
         if "-vsync" in helptext:        # (1.64 o más nuevo) sin esperas: cam-ui pone cada cosa en su hora
             cmd += ["-vsync", "no"]
-        return (["stdbuf", "-oL"] if shutil.which("stdbuf") else []) + cmd
+        # (en Windows, no: el que trae Git no le sirve de nada, y no sabe abrir lo que hay dentro de un paquete de la tienda)
+        return (["stdbuf", "-oL"] if os.name != "nt" and shutil.which("stdbuf") else []) + cmd
 
     def _watch_net(self, gen):
         """(Windows) UxPlay se anuncia con la IP que había al arrancar. Si cambia (otra wifi, o la red llega
@@ -16167,11 +16170,12 @@ class CamApp:
         self._bind_detail()
         self._redraw_map()
         self._update_info()
-        if not [d for d in self.vdevs if not d.get("screen")]:
-            self._set_status("No se detectaron cámaras. Comprueba ffmpeg.exe y las cámaras."
-                             if os.name == "nt" else
-                             "No se detectaron cámaras: comprueba que estén enchufadas.")
+        none = not [d for d in self.vdevs if not d.get("screen")]
+        if none and not self.order:
+            self._set_status("No hay ninguna cámara enchufada. Enchufa una, marca «Pantalla de este PC» "
+                             "o añade un móvil («Cámaras → Añadir»).")
         elif self.order and not self.paused and not self.previewing:
+            # (pack 85) también con solo la pantalla del PC en el mosaico: antes, sin ninguna cámara, no arrancaba
             self._set_status("Iniciando la vista previa…")
             self.root.after(300, self._auto_preview)
         elif self.previewing and not self.recording and before is not None and \
