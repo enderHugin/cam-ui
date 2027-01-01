@@ -135,4 +135,34 @@ camui._run_ffmpeg = lambda *_a: """[in#0 @ 1] "HP Camera" (video)
 camui.DEV_OS = "windows"
 assert [d["name"] for d in camui.list_devices()[0]] == ["HP Camera"]
 print("5) no sale en su propia lista OK")
+
+# 6) de dónde salen las DLL: del camara.zip de al lado; de la web si falta (o no es el suyo); en la tienda, sueltas
+import shutil
+import tempfile
+d = camui.HERE = tempfile.mkdtemp()
+asked = []
+camui._update_get = lambda url, size, *_a: asked.append((url, size)) or z
+web = camui._camara_files()
+assert asked == [(camui.CAMARA_URL + "?v=" + camui.CAMARA_SHA[:12], len(z))] and web["cam-ui-camara64.dll"][:2] == b"MZ"
+with open(os.path.join(d, "camara.zip"), "wb") as f:
+    f.write(z[:-1])
+assert camui._camara_files() == web and len(asked) == 2
+with open(os.path.join(d, "camara.zip"), "wb") as f:
+    f.write(z)
+assert camui._camara_files() == web and len(asked) == 2
+camui._update_get = lambda *_a: z[:-1]
+os.remove(os.path.join(d, "camara.zip"))
+try:
+    camui._camara_files()
+    raise SystemExit("acepta una que no es la suya")
+except ValueError as e:
+    assert "huella" in str(e)
+camui.STORE = True
+os.makedirs(os.path.join(d, "camara"))
+for n, b in web.items():
+    with open(os.path.join(d, "camara", n), "wb") as f:
+        f.write(b)
+assert camui._camara_files() == web
+shutil.rmtree(d)
+print("6) las DLL: del programa; de la web si faltan, comprobadas; en la tienda, las del paquete OK")
 print("TODO OK unit_camara")

@@ -2657,8 +2657,22 @@ def camara_ready():
     return True
 
 
+def _camara_files():
+    """{nombre: contenido} de las dos DLL: sueltas en el paquete de la tienda (no quiere archivos comprimidos), en el
+    camara.zip que viene con el programa o, si falta (actualizado desde uno muy antiguo), en el de la web."""
+    import zipfile
+    names = [os.path.basename(camara_dll(b)) for b in (64, 32)]
+    if STORE:
+        out = {}
+        for n in names:
+            with open(os.path.join(HERE, "camara", n), "rb") as f:
+                out[n] = f.read()
+        return out
+    with zipfile.ZipFile(io.BytesIO(_camara_zip())) as z:
+        return dict((n, z.read(n)) for n in names)
+
+
 def _camara_zip():
-    """El camara.zip que viene con el programa o, si falta (actualizado desde uno muy antiguo), el de la web."""
     try:
         with open(os.path.join(HERE, "camara.zip"), "rb") as f:
             data = f.read()
@@ -2666,8 +2680,6 @@ def _camara_zip():
             return data
     except OSError:
         pass
-    if STORE:
-        raise ValueError("falta una pieza del programa: prueba a repararlo en Ajustes > Aplicaciones")
     data = _update_get(CAMARA_URL + "?v=" + CAMARA_SHA[:12], CAMARA_SIZE)
     if hashlib.sha256(data).hexdigest() != CAMARA_SHA:
         raise ValueError("la cámara descargada no coincide con su huella: prueba otra vez más tarde")
@@ -2676,18 +2688,16 @@ def _camara_zip():
 
 def camara_put():
     """Pone la cámara en Windows, para este usuario. Tarda un segundo: no en el hilo de la ventana. Excepción si no puede."""
-    import zipfile
     if camara_ready():
         return
     here = os.path.dirname(camara_dll(64))
     if not all(os.path.isfile(camara_dll(b)) for b in (64, 32)):
         os.makedirs(here, exist_ok=True)
-        with zipfile.ZipFile(io.BytesIO(_camara_zip())) as z:
-            for b in (64, 32):
-                p = camara_dll(b)
-                with open(p + ".tmp", "wb") as f:
-                    f.write(z.read(os.path.basename(p)))
-                os.replace(p + ".tmp", p)
+        for n, data in _camara_files().items():
+            p = os.path.join(here, n)
+            with open(p + ".tmp", "wb") as f:
+                f.write(data)
+            os.replace(p + ".tmp", p)
     win = os.environ.get("SystemRoot", r"C:\Windows")
     for bits, sub in ((64, "System32"), (32, "SysWOW64")):
         r = subprocess.run([os.path.join(win, sub, "regsvr32.exe"), "/s", "/n", "/i:user", camara_dll(bits)],
