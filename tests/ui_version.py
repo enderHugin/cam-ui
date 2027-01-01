@@ -99,8 +99,10 @@ try:
         d = f.read()
     assert j["sha256"] == hashlib.sha256(d).hexdigest() and j["tam"] == len(d), j
     with open(os.path.join(ROOT, "android", "VERSION"), encoding="utf-8") as f:
-        assert f.read().split() == [j["nombre"], str(j["version"])]
-    assert camui.PHONE_APP_VERSION == j["version"], (camui.PHONE_APP_VERSION, j)
+        src = f.read().split()
+    # (la del código puede ir por delante: GitHub la firma y la publica al llegar a main, android/firmar.sh)
+    assert int(src[1]) > j["version"] or src == [j["nombre"], str(j["version"])], (src, j)
+    assert camui.PHONE_APP_VERSION in (j["version"], int(src[1])), (camui.PHONE_APP_VERSION, j)
     print("3) la app publicada ({0}), su ficha y la que anuncia cam-ui son la misma OK".format(j["nombre"]))
 finally:
     try:

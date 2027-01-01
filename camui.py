@@ -5230,7 +5230,7 @@ PHONECAM_JPEG_QUALITY = 0.82
 # en iPhone/iPad, Larix Screencaster hacia una emisión que cam-ui deja esperando (ver _is_listen_spec).
 PHONE_APP_URL = "https://enderhugin.github.io/cam-ui/cam-ui-pantalla.apk"
 PHONE_APP_ID = "io.github.enderhugin.camui.pantalla"
-PHONE_APP_VERSION = 6                      # el versionCode publicado (android/VERSION)
+PHONE_APP_VERSION = 7                      # el versionCode publicado (android/VERSION)
 PHONECAM_JPEG_MAX = 6 * 1024 * 1024    # tope de tamaño por fotograma recibido, contra abusos
 PHONECAM_STALE_SECONDS = 8             # sin fotogramas nuevos este tiempo: la cámara se da por caída
 PHONECAM_STATS_SECONDS = 5.0           # cada cuánto se anota en camui.log cómo llega cada móvil
