@@ -96,9 +96,12 @@ $null = Espera 90 { (Get-Content escenas.txt -ErrorAction SilentlyContinue) -mat
 Get-Process | Where-Object { $_.MainWindowTitle -and $_.ProcessName -notmatch 'explorer' } | ForEach-Object { $null = $w.AppActivate($_.Id); Start-Sleep -Milliseconds 300; [System.Windows.Forms.SendKeys]::SendWait('% n') }
 Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!App"; Start-Sleep 30
 function Ventana { [int](Get-Process pythonw | Where-Object MainWindowTitle | Select-Object -First 1 -ExpandProperty Id) }
-$null = $w.AppActivate((Ventana)); Start-Sleep 1; Foto 'ficha-1'
+Add-Type -Namespace Raton -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.UIntPtr e);'
+$null = $w.AppActivate((Ventana)); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('% '); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('x'); Start-Sleep 8; Foto 'ficha-1'
 [System.Windows.Forms.SendKeys]::SendWait('{F9}'); Start-Sleep 12; Foto 'ficha-2'; [System.Windows.Forms.SendKeys]::SendWait('{F9}'); Start-Sleep 8
-[System.Windows.Forms.SendKeys]::SendWait('{F11}'); Start-Sleep 6; Foto 'ficha-3'; [System.Windows.Forms.SendKeys]::SendWait('{F11}'); Start-Sleep 2
+# el boton Sincronizar, arriba a la derecha
+$null = [Raton.U]::SetCursorPos(1755, 78); [Raton.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Raton.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 5; Foto 'ficha-3'
+python -c "from PIL import Image; [Image.open(f).crop((0, 0, 1920, 1032)).save(f) for f in ('ficha-1.png', 'ficha-2.png', 'ficha-3.png')]"
 Get-Process pythonw, ffmpeg, uxplay -ErrorAction SilentlyContinue | Stop-Process -Force; Stop-Process $e -Force -ErrorAction SilentlyContinue; Start-Sleep 3
 Copy-Item $log "$pwd\camui-ficha.txt"
 

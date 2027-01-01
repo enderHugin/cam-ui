@@ -154,12 +154,15 @@ def mezclas():
 ESCENAS = (("Teclado", teclado), ("Batería", bateria), ("Mesa de mezclas", mezclas))
 
 
-def cuadros(hace, n=24):
+FPS = 30
+
+
+def cuadros(hace, n=2 * FPS):
     """Dos segundos de esa escena, en JPEG (se repiten)."""
     c, out = hace(), []
     for k in range(n):
         b = io.BytesIO()
-        c(k / 12).resize((W, H), Image.LANCZOS).save(b, "JPEG", quality=88)
+        c(k / FPS).resize((W, H), Image.LANCZOS).save(b, "JPEG", quality=88)
         out.append(b.getvalue())
     return out
 
@@ -172,9 +175,10 @@ def sirve(puerto, jpgs):
             self.end_headers()
             try:
                 while True:
-                    j = jpgs[int(time.time() * 12) % len(jpgs)]
+                    k = time.time() * FPS
+                    j = jpgs[int(k) % len(jpgs)]
                     self.wfile.write(b"--c\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(j) + j + b"\r\n")
-                    time.sleep(1 / 12)
+                    time.sleep(max(.001, (int(k) + 1) / FPS - time.time()))
             except OSError:
                 pass
 
@@ -202,7 +206,7 @@ def main():
     cams = dict((lab, dict(cfg.get("cams", {}).get(lab) or {}, use=True)) for lab in orden)
     for lab, c in (cfg.get("cams") or {}).items():
         cams.setdefault(lab, dict(c, use=False))
-    cfg.update(net_cams=redes, order=orden, cams=cams, layouts=[], airplay={"on": False})
+    cfg.update(net_cams=redes, order=orden, cams=cams, layouts=[], airplay={"on": False}, fps=30)
     os.makedirs(os.path.dirname(os.path.abspath(sys.argv[1])), exist_ok=True)
     with open(sys.argv[1], "w", encoding="utf-8") as f:
         json.dump(cfg, f, ensure_ascii=False)
