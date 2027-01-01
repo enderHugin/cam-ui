@@ -18,6 +18,8 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <!-- (también vale con cable de red: que la tienda no lo esconda donde no hay wifi) -->
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
     <!-- (Android también lo exige para capturar el sonido de las apps) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- para actualizarse sola: instalar (se permite una vez, en Ajustes), sin preguntar cada vez (desde

@@ -23,7 +23,7 @@ while time.time() - t < 8:
     left, right = np.median(f[:, w // 8:w // 3], axis=(0, 1)), np.median(f[:, 2 * w // 3:7 * w // 8], axis=(0, 1))
     if left[2] > 180 and left[0] < 90 and right[0] > 180 and right[2] < 90:
         ok = True
-        white = np.nonzero((f[:, w // 4] > 200).all(axis=1))[0]
+        white = np.nonzero(f[:, w // 4, 1] > 120)[0]                 # (en el rojo no hay verde; en la franja clara, sí)
         if len(white):
             bars.add(int(white[0]) // 20)
 c.release()

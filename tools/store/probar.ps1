@@ -49,8 +49,8 @@ python tools\store\prueba_pagina.py; Bien ($LASTEXITCODE -eq 0) 'la pagina para 
 
 '== grabar (F9) y parar'
 $w = New-Object -ComObject WScript.Shell
-$null = $w.AppActivate('cam-ui · pack'); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{F9}'); Start-Sleep 12; Foto 'store-2'
-$null = $w.AppActivate('cam-ui · pack'); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{F9}')
+$null = $w.AppActivate([int](Get-Process pythonw | Where-Object MainWindowTitle | Select-Object -First 1 -ExpandProperty Id)); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{F9}'); Start-Sleep 12; Foto 'store-2'
+$null = $w.AppActivate([int](Get-Process pythonw | Where-Object MainWindowTitle | Select-Object -First 1 -ExpandProperty Id)); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{F9}')
 $null = Espera 30 { Get-ChildItem "$videos\*.mp4" -ErrorAction SilentlyContinue }; Start-Sleep 8
 $v = Get-ChildItem "$videos\*.mp4" -ErrorAction SilentlyContinue | Select-Object -First 1
 Bien ($null -ne $v) "grabacion en $videos"

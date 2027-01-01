@@ -70,7 +70,11 @@ public class Claqueta extends Activity {
                 finish();
             }
         });
-        setContentView(w);
+        android.widget.FrameLayout f = new android.widget.FrameLayout(this); // (con sus bordes: MainActivity.bordes)
+        f.setBackgroundColor(Color.BLACK);
+        f.addView(w);
+        MainActivity.bordes(f);
+        setContentView(f);
         w.loadUrl(u);
     }
 

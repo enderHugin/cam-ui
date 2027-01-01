@@ -89,7 +89,8 @@ public class MainActivity extends Activity {
         bloqueCamara.setVisibility(View.GONE);
         l.addView(bloqueCamara, sitio(-1, 14));
         nueva = accion("Actualizar esta app", v -> {
-            if (PantallaService.activo || CamaraService.activo) aviso("Deja antes de compartir.");
+            if (Web.TIENDA) web("https://play.google.com/store/apps/details?id=" + getPackageName());
+            else if (PantallaService.activo || CamaraService.activo) aviso("Deja antes de compartir.");
             else Actualizar.ahora(getApplicationContext());
         });
         LinearLayout.LayoutParams ln = sitio(-2, 14);
@@ -135,10 +136,12 @@ public class MainActivity extends Activity {
             : "Avisar cuando haya una versión nueva de esta app");
         a.setChecked(Actualizar.sola(this));
         a.setOnCheckedChangeListener((v, si) -> { pr.edit().putBoolean("sola", si).apply(); Actualizar.programar(this); });
-        l.addView(a, sitio(-1, 12));
+        if (!Web.TIENDA) l.addView(a, sitio(-1, 12));
+        l.addView(accion("Privacidad", v -> web("https://enderhugin.github.io/cam-ui/privacidad/")), sitio(-2, 12));
         Actualizar.programar(this);
         ScrollView s = new ScrollView(this);
         s.addView(l);
+        bordes(s);
         setContentView(s);
         boton.setOnClickListener(v -> {
             if (PantallaService.activo) startService(new Intent(this, PantallaService.class).setAction("parar"));
@@ -146,6 +149,15 @@ public class MainActivity extends Activity {
             else empezar();
         });
         if (b == null) abrir(getIntent());
+    }
+
+    /** Desde Android 15 la app llega hasta los bordes: que nada quede debajo de la hora ni de los botones de Android. */
+    static void bordes(View s) {
+        if (Build.VERSION.SDK_INT >= 35) s.setOnApplyWindowInsetsListener((v, w) -> {
+            android.graphics.Insets m = w.getInsets(android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout());
+            v.setPadding(m.left, m.top, m.right, m.bottom);
+            return android.view.WindowInsets.CONSUMED;
+        });
     }
 
     // ---- piezas de la pantalla --

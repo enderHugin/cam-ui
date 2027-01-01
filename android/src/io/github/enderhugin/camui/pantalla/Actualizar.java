@@ -27,7 +27,8 @@ import org.json.JSONObject;
 /** (1.3) La app se pone al día sola. Un par de veces al día mira en la web de cam-ui si hay otra versión; si la
  *  hay, la instala cuando no se está usando ni compartiendo. Desde Android 12, sin preguntar nada (con el
  *  permiso de instalar, que se da una vez); en los anteriores, Android siempre pide confirmarlo.
- *  Que la nueva sea nuestra lo comprueba Android: solo deja poner encima una firmada con la misma clave. */
+ *  Que la nueva sea nuestra lo comprueba Android: solo deja poner encima una firmada con la misma clave.
+ *  (1.6) La de Google Play (Web.TIENDA) no hace nada de esto: la pone al día la tienda. */
 public final class Actualizar extends JobService {
     private static final String CANAL = "versiones";
     private static final int CADA_DIA = 1, AL_SALIR = 2, AVISO = 7;
@@ -48,10 +49,10 @@ public final class Actualizar extends JobService {
         try { return c.getPackageManager().getPackageInfo(c.getPackageName(), 0).versionName; } catch (Exception e) { return ""; }
     }
 
-    static boolean sola(Context c) { return c.getSharedPreferences("ajustes", MODE_PRIVATE).getBoolean("sola", true); }
+    static boolean sola(Context c) { return !Web.TIENDA && c.getSharedPreferences("ajustes", MODE_PRIVATE).getBoolean("sola", true); }
 
     /** ¿Tiene el permiso de instalar (Ajustes de Android)? */
-    static boolean permiso(Context c) { return Build.VERSION.SDK_INT < 26 || c.getPackageManager().canRequestPackageInstalls(); }
+    static boolean permiso(Context c) { return Web.TIENDA || Build.VERSION.SDK_INT < 26 || c.getPackageManager().canRequestPackageInstalls(); }
 
     private static boolean libre() { return !aLaVista && !hablando && !preguntando && !PantallaService.activo && !CamaraService.activo; }
 
@@ -59,6 +60,7 @@ public final class Actualizar extends JobService {
 
     /** Se llama al abrir la app, y después de cada actualización. */
     static void programar(Context c) {
+        if (Web.TIENDA) return;
         JobScheduler j = (JobScheduler) c.getSystemService(JOB_SCHEDULER_SERVICE);
         if (!sola(c)) { j.cancel(CADA_DIA); j.cancel(AL_SALIR); return; }
         for (JobInfo i : j.getAllPendingJobs()) if (i.getId() == CADA_DIA) return;
@@ -91,7 +93,7 @@ public final class Actualizar extends JobService {
 
     /** El botón. */
     static void ahora(final Context c) {
-        if (enMarcha) return;
+        if (enMarcha || Web.TIENDA) return;
         estado = "Descargando la versión nueva…";
         new Thread(() -> {
             try { mirar(c, true); }

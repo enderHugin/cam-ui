@@ -2,9 +2,9 @@
 """La app de Android de verdad (el APK) en un emulador, contra el cam-ui de verdad (su servidor de móviles).
 La ejecuta GitHub (.github/workflows/android.yml), que tiene aceleración para el emulador; en un PC, con
 un emulador o un móvil conectado por adb:
-   python3 android/prueba_emulador.py esta.apk nueva.apk otra.apk
-(nueva: la 900, con la misma clave; otra: la 901, con otra clave. Las tres, construidas con
-WEB=http://10.0.2.2:8600/, que es donde esta prueba hace de web de cam-ui.)
+   python3 android/prueba_emulador.py esta.apk nueva.apk otra.apk play.apk
+(nueva: la 900, con la misma clave; otra: la 901, con otra clave; play: la que sale del paquete de Google Play
+--play.aab--. Las tres primeras, construidas con WEB=http://10.0.2.2:8600/, que es donde esta prueba hace de web de cam-ui.)
 
 1) se instala y se abre con el enlace de la página; se aceptan los permisos y «compartir»;
 2) llega la pantalla (la que se ve: se compara con una captura de adb), con su forma, y sonido;
@@ -21,7 +21,9 @@ WEB=http://10.0.2.2:8600/, que es donde esta prueba hace de web de cam-ui.)
 9) (app 1.3) hay versión nueva: la app lo dice; si lo descargado está mal, no se instala;
 10) desde Android 12: con el permiso dado una vez, se actualiza sola, sin tocar nada, al dejar de usarla; nunca
    mientras se está viendo o compartiendo, ni si la firma otro. En los anteriores, con el botón y el «sí» de
-   Android. Y la nueva sigue conectada a cam-ui, sin repetir nada."""
+   Android. Y la nueva sigue conectada a cam-ui, sin repetir nada;
+11) (app 1.6) la de Google Play: se instala, comparte la pantalla y la cámara está en la lista; no lleva nada para
+   actualizarse sola ni pide permiso para instalar."""
 import io
 import os
 import html
@@ -682,6 +684,30 @@ try:
     stop_share()
     assert len(hub.list_devices()) == 1
     print("10) actualizada a la 900 ({0}); sigue conectada a cam-ui sin repetir nada OK".format(how))
+    # 11) la de la tienda: el mismo programa, sin nada de actualizarse solo
+    adb("uninstall", PKG)
+    r = adb("install", sys.argv[4])
+    assert "Success" in r, r
+    hub.add_device(KEY, "Android")
+    s11 = hub.screen_session(hub.new_session("Android"), "Pantalla de Android", "127.0.0.1")
+    link = "camui://pantalla?b=https%3A%2F%2F10.0.2.2%3A8555&s={0}&f={1}&n=PC&q=auto&v=1&k={2}".format(s11, hub.cert_fp, KEY)
+    adb("shell", "am start -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '" + link + "'")
+    accept(lambda: hub.latest(s11)[1] > 0)
+    assert until(lambda: hub.latest(s11)[1] > 5, 40), ("la de Google Play no manda nada", texts())
+    shot("11_tienda")
+    t = texts()
+    assert tap("Detener"), t
+    for _i in range(4):
+        adb("shell", "input", "swipe", "300", "900", "300", "200", "300")
+    time.sleep(1)
+    shot("11_tienda_abajo")
+    t += texts()
+    assert "Privacidad" in t, t
+    assert not any("actualic" in w.lower() or "actualiz" in w.lower() for w in t), t
+    dump = adb("shell", "dumpsys", "package", PKG)
+    assert "REQUEST_INSTALL_PACKAGES" not in dump and "UPDATE_PACKAGES" not in dump, dump[:3000]
+    assert "JOB #" not in adb("shell", "dumpsys", "jobscheduler", PKG), "ha dejado algo programado"
+    print("11) la de Google Play: comparte, y no lleva nada para actualizarse por su cuenta OK")
     print("TODO OK prueba_emulador")
 finally:
     try:

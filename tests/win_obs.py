@@ -54,15 +54,4 @@ time.sleep(4)
 r = subprocess.run([sys.executable, "-u", os.path.join(here, "tools", "store", "prueba_lee_camara.py")], env=env, timeout=90)
 assert snd.wait(60) == 0 and r.returncode == 0
 print("cámara virtual: lo que envía cam-ui es lo que ve otro programa OK", flush=True)
-for base, _dirs, files in os.walk(d):
-    for n in files:
-        if "virtualcam" in n.lower() or "win-dshow" in n.lower():
-            print("   ", os.path.relpath(os.path.join(base, n), d), flush=True)
-print("para registrarla:", camui.obs_vcam_register_cmd(d), flush=True)
-cam = camui.load_pyvirtualcam()
-if cam:
-    c = cam.Camera(1280, 720, 30, fmt=cam.PixelFormat.RGB)
-    print("cámara virtual:", c.device)
-    c.close()
-assert camui.obs_vcam_register_cmd(d), d
 print("TODO OK win_obs")

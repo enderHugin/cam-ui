@@ -27,7 +27,11 @@ final class Confianza {
     // Android solo reutiliza la conexión si lo es; con uno nuevo por envío (como en la 1.0), cada imagen abría
     // una conexión segura nueva, y por wifi quedaban muy pocos fotogramas por segundo
     static final HostnameVerifier NOMBRE = new HostnameVerifier() {
-        public boolean verify(String x, SSLSession y) { return true; }
+        // (de quién es lo ha mirado ya «fabrica»; aquí, que el certificado sea el de un cam-ui)
+        public boolean verify(String x, SSLSession y) {
+            try { return ((X509Certificate) y.getPeerCertificates()[0]).getSubjectX500Principal().getName().contains("cam-ui"); }
+            catch (Exception e) { return false; }
+        }
     };
 
     /** huella: sha256 del certificado, o null. ca: la CA (DER, en hexadecimal), o null. Sin ninguna de las
