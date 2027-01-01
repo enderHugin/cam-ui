@@ -95,13 +95,17 @@ if sdk >= 31:
     assert until(lambda: installed() == new["version"], 180), adb("shell", "dumpsys", "jobscheduler", PKG)[-3000:]
     how = "sola, {0:.0f} s después de salir de ella".format(time.time() - t0)
 else:
-    assert tap("Actualizar esta app"), texts()
-    for _i in range(10):
-        w = tap("Settings", "Allow from this source", "Install", "Update", secs=10)
-        print("   toca:", w)
+    # (al dar el permiso, unos Android siguen con la instalación y otros vuelven a la app, y hay que tocar otra vez el botón.
+    # El permiso es un interruptor: se toca una sola vez)
+    todo = ["Settings", "Allow from this source", "Install", "Update", "Actualizar esta app"]
+    for _i in range(14):
+        w = tap(*todo, secs=10)
+        print("   toca:", w, flush=True)
         if w == "Allow from this source":
+            todo.remove(w)
+            time.sleep(1)
             adb("shell", "input", "keyevent", "4")
-        if until(lambda: installed() == new["version"], 5):
+        if until(lambda: installed() == new["version"], 6):
             break
     assert installed() == new["version"], texts()
     how = "con el botón y el «sí» de Android"
