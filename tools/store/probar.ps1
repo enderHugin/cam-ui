@@ -61,6 +61,7 @@ if ($v) { $r = & "$pwd\paquete\app\bin\ffmpeg.exe" -hide_banner -i $v.FullName -
 Dentro "`"$pwd\tools\store\prueba_arranque.py`"" "$env:USERPROFILE\arranque.txt"; $null = Espera 40 { (Test-Path "$env:USERPROFILE\arranque.txt") -and ((Get-Content "$env:USERPROFILE\arranque.txt" -Raw) -match 'FIN') }
 Get-Content "$env:USERPROFILE\arranque.txt" -Encoding UTF8
 Bien ((Get-Content "$env:USERPROFILE\arranque.txt" -Raw) -match 'encender True') 'se puede encender y apagar'
+Bien ((Get-Content "$env:USERPROFILE\arranque.txt" -Raw) -match 'version nueva en la tienda:') 'puede preguntar a la tienda si hay version nueva'
 
 '== cortafuegos'
 $fw = Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { $_.Program -like '*cam-ui*' -or $_.Package -like '*cam-ui*' }

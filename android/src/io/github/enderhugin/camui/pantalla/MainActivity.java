@@ -205,15 +205,16 @@ public class MainActivity extends Activity {
         int app = 0;
         for (Red.Pc p : pcs) {
             f.append('|').append(p.id).append(p.nombre).append(p.conocido()).append(lista.encendido(p)).append(p.host).append(p.pack);
-            if (lista.encendido(p)) app = Math.max(app, p.app);
+            if (lista.encendido(p) && !Web.TIENDA) app = Math.max(app, p.app); // (los PC dicen la de la web, no la de Google Play)
         }
-        try { app = Math.max(app, Integer.parseInt(enlace.getQueryParameter("v"))); } catch (Exception e) { }
+        if (!Web.TIENDA) try { app = Math.max(app, Integer.parseInt(enlace.getQueryParameter("v"))); } catch (Exception e) { }
         app = Math.max(app, Actualizar.hay);
         boolean falta = Build.VERSION.SDK_INT >= 31 && Actualizar.sola(this) && !Actualizar.permiso(this);
         f.append(app).append(falta).append(lista.afondo);
         if (f.toString().equals(pintado)) return; // (si nada cambia no se toca: se podría estar pulsando un botón)
         pintado = f.toString();
         nueva.setVisibility(app > Actualizar.version(this) ? View.VISIBLE : View.GONE);
+        if (Web.TIENDA) nueva.setText("Hay una versión nueva" + (Actualizar.nombre.isEmpty() ? "" : " (" + Actualizar.nombre + ")") + ": abrir Google Play");
         permitir.setVisibility(falta ? View.VISIBLE : View.GONE);
         titulo.setText("Los cam-ui de tu red");
         refrescar.setText(lista.afondo ? "Mirando tu red…" : "↻ Refrescar");

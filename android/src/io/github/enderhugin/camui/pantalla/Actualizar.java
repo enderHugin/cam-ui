@@ -28,7 +28,8 @@ import org.json.JSONObject;
  *  hay, la instala cuando no se está usando ni compartiendo. Desde Android 12, sin preguntar nada (con el
  *  permiso de instalar, que se da una vez); en los anteriores, Android siempre pide confirmarlo.
  *  Que la nueva sea nuestra lo comprueba Android: solo deja poner encima una firmada con la misma clave.
- *  (1.6) La de Google Play (Web.TIENDA) no hace nada de esto: la pone al día la tienda. */
+ *  (1.6) La de Google Play (Web.TIENDA) no instala nada: la pone al día Google Play. Solo mira en la web, al abrirse,
+ *  cuál es la última que hay allí (cam-ui-google-play.json), para decirlo y abrir su ficha. */
 public final class Actualizar extends JobService {
     private static final String CANAL = "versiones";
     private static final int CADA_DIA = 1, AL_SALIR = 2, AVISO = 7;
@@ -87,7 +88,7 @@ public final class Actualizar extends JobService {
 
     /** Solo mirar si hay otra (al abrir la app). */
     static void preguntar(final Context c) {
-        if (!sola(c)) return;
+        if (!Web.TIENDA && !sola(c)) return;
         new Thread(() -> { try { queHay(c); } catch (Exception e) { Log.i("camui", "¿hay otra versión? " + e); } }, "version").start();
     }
 
@@ -134,7 +135,7 @@ public final class Actualizar extends JobService {
     }
 
     private static JSONObject queHay(Context c) throws Exception {
-        JSONObject j = new JSONObject(new String(bajar("cam-ui-pantalla.json", 4096), "UTF-8"));
+        JSONObject j = new JSONObject(new String(bajar(Web.TIENDA ? "cam-ui-google-play.json" : "cam-ui-pantalla.json", 4096), "UTF-8"));
         nombre = j.optString("nombre").replaceAll("[^0-9A-Za-z. ]", "");
         hay = j.getInt("version") > version(c) ? j.getInt("version") : 0;
         return j;

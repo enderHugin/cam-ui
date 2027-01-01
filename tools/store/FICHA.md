@@ -45,7 +45,7 @@ How to test without a camera: open the app, tick "Pantalla de este PC" (this PC'
 - runFullTrust: Win32 desktop app that reads DirectShow cameras and audio devices, captures the screen, writes videos to the user's Videos folder and uses a tray icon and global window handling.
 - webcam and microphone: the cameras and microphones the user ticks are shown and recorded. Nothing is sent to the Internet; there is no server.
 - privateNetworkClientServer and the inbound firewall rules: phones and other PCs on the same network connect to this PC (HTTPS pages served by the app on ports 443 and 8555, AirPlay receiver on 35000-35002, discovery on UDP 8557).
-- No code is downloaded or updated outside the Store.
+- No code is downloaded or updated outside the Store. The app only asks the Store (StoreContext) whether there is a new version and offers to open its Store page.
 - Bundled programs: FFmpeg (GPLv3) and UxPlay (GPLv3) run as separate processes. Their licences are in the package (app\licencias and app\uxplay\licencias, which also holds the UxPlay source code); the links to the FFmpeg source are in app\licencias\LICENCIAS.md.
 - Start with Windows is off by default (Herramientas > Arrancar con Windows).
 - Settings are kept in the cam-ui folder of the user's folder and recordings in Videos\cam-ui. They remain after uninstalling so the user does not lose recordings; the privacy page says how to delete them.
@@ -73,4 +73,5 @@ Todo va cifrado y directo a tu PC. No hay cuenta, ni anuncios, ni servidores.
 - **Servicios en primer plano** (hay que grabar un vídeo corto de cada uno): `mediaProjection`, comparte la pantalla después de que el usuario toque «Compartir la pantalla» y lo acepte en la ventana de Android; `camera` y `microphone`, comparte la cámara y su sonido después de tocar «Compartir la cámara», y sigue al cambiar de app. Los dos llevan un aviso fijo con «Detener».
 - **Seguridad de los datos:** no se recoge ni se comparte ningún dato. La imagen y el sonido van cifrados al PC del usuario, dentro de su red.
 - **Acceso para quien la revisa:** hace falta un cam-ui en un PC de la misma red. Conviene adjuntar un vídeo que lo enseñe.
+- **Aviso de versión nueva:** la app no se actualiza sola; mira en la web qué versión hay en Google Play y, si es más nueva, enseña un botón que abre su ficha. Cada vez que Google publique una versión hay que poner su número y su nombre en `site/cam-ui-google-play.json` (los dos de `android/VERSION`).
 - **Firma:** para que quien ya tiene la app de la web pueda pasar a la de la tienda sin desinstalarla, hay que dar a Google la clave de siempre al activar la firma de Google Play. Si Google crea una nueva, habrá que desinstalar primero.

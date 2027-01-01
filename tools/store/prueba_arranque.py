@@ -17,4 +17,11 @@ try:
     print("OJO: se puede escribir en la carpeta del programa")
 except OSError as e:
     print("la carpeta del programa no se puede escribir:", e.__class__.__name__)
+# (sin venir de la tienda no puede haber versión nueva: lo que se mira es que se le pueda preguntar)
+try:
+    print("version nueva en la tienda:", camui.store_has_update())
+except ImportError as e:
+    print("OJO: falta una pieza para preguntar a la tienda:", e)
+except OSError as e:
+    print("version nueva en la tienda: contesta", e)
 print("FIN")

@@ -22,7 +22,8 @@ PY = '3.12.10'
 # (con su versión: lo que se prueba es lo que se envía)
 DEPS = ['numpy==2.6.0', 'pillow==13.0.0', 'cryptography==51.0.1', 'cffi==2.1.1', 'pycparser==3.13', 'qrcode==8.3.1', 'colorama==0.4.6',
         'pystray==0.19.5', 'six==1.17.0', 'certifi==2026.11.20', 'typing_extensions==4.16.0', 'winrt-runtime==4.2.1'] + [
-        'winrt-Windows.%s==4!10.0.28000.3231' % n for n in ('ApplicationModel', 'Foundation', 'Foundation.Collections', 'Storage.Streams')]
+        'winrt-Windows.%s==4!10.0.28000.3231' % n for n in ('ApplicationModel', 'Foundation', 'Foundation.Collections', 'Storage.Streams',
+                                                            'Services.Store')]
 # el «essentials» de gyan.dev: el mismo que pone el instalador de la web
 FF = '9.1'
 FF_URL = 'https://github.com/GyanD/codexffmpeg/releases/download/%s/ffmpeg-%s-essentials_build.zip' % (FF, FF)

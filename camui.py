@@ -12376,6 +12376,31 @@ def store_startup(want=None):
     return res[0]
 
 
+STORE_WATCH_S = (30, 12 * 3600)     # cuándo se le pregunta a la tienda: al rato de abrir, y cada tantas horas
+
+
+def store_has_update():
+    """(tienda) ¿Hay una versión nueva en la Microsoft Store? Se le pregunta a la propia tienda, así que solo dice que sí
+    cuando este PC ya puede instalarla. Tarda: nunca en el hilo de la ventana."""
+    import asyncio
+    from winrt.windows.services.store import StoreContext
+
+    async def f():
+        return len(await StoreContext.get_default().get_app_and_optional_store_package_updates_async())
+    return asyncio.run(f()) > 0
+
+
+def store_open():
+    """(tienda) Abre la ficha de cam-ui en la Microsoft Store, donde está el botón de actualizar."""
+    url = "ms-windows-store://downloadsandupdates"
+    try:
+        from winrt.windows.applicationmodel import Package
+        url = "ms-windows-store://pdp/?PFN=" + Package.current.id.family_name
+    except Exception as e:
+        log.info("tienda: %r", e)
+    os.startfile(url)
+
+
 def startup_get():
     """True si cam-ui está puesto para iniciarse con Windows y, además, apunta a este mismo
     archivo (si se movió o se reinstaló en otra carpeta, cuenta como que no está puesto: al
@@ -13954,6 +13979,8 @@ class CamApp:
             if isinstance(cm, dict) else {}
         self._layouts = read_layouts(self._cfg.get("layouts"))
         self._layout_set = None
+        self._store_new = self._store_said = False        # (tienda) hay una versión nueva, y ya se ha dicho
+        self._store_told = self._cfg.get("store_told")    # el pack que había cuando salió la ventana
         nc = self._cfg.get("net_cams")
         self.net_cams = dict((lab, d) for lab, d in nc.items()
                               if isinstance(d, dict) and d.get("spec")) if isinstance(nc, dict) else {}
@@ -14763,6 +14790,8 @@ class CamApp:
         """Al arrancar: prepara el actualizador (en segundo plano por si una instalación muy
         antigua tuviera que bajarse pyi_update.py) y lo deja montado. En la tienda, nada: lo actualiza ella."""
         if STORE:
+            if not os.environ.get("CAMUI_OFFLINE"):
+                threading.Thread(target=self._store_watch, daemon=True).start()
             return
         def work():
             try:
@@ -14777,6 +14806,52 @@ class CamApp:
             else:
                 log.warning("actualizador: no disponible: %s", r.get("error"))
         self._bg(work, done)
+
+    def _store_watch(self):
+        """(hilo) La Microsoft Store pone al día los programas ella sola, pero puede tardar o estar apagado: cam-ui
+        le pregunta de vez en cuando, y si hay una versión nueva lo dice (ver _store_tell)."""
+        wait, every = STORE_WATCH_S
+        while not self._store_new:
+            time.sleep(wait)
+            wait = every
+            try:
+                self._store_new = store_has_update()
+            except Exception as e:
+                log.info("no se ha podido preguntar a la tienda si hay versión nueva: %r", e)
+
+    def _store_tell(self):
+        """Hay una versión nueva en la tienda: queda en «Ayuda» y, una vez por versión, se dice en una ventana."""
+        self._store_said = True
+        log.info("hay una versión nueva en la Microsoft Store")
+        self._set_status("Hay una versión nueva de cam-ui en la Microsoft Store: «Ayuda → Hay una versión nueva…».")
+        if self._store_told == APP_PACK:
+            return None
+        self._store_told = APP_PACK
+        top = tk.Toplevel(self.root)
+        top.title("Versión nueva de cam-ui")
+        top.configure(bg=BG)
+        top.resizable(False, False)
+        top.transient(self.root)
+        ttk.Label(top, text="Hay una versión nueva de cam-ui en la Microsoft Store.\nTienes la del pack {0}.".format(APP_PACK),
+                  justify="left").pack(anchor="w", padx=20, pady=(18, 6))
+        ttk.Label(top, style="Muted.TLabel", justify="left", wraplength=420,
+                  text="Suele ponerse sola al cabo de un rato. Para tenerla ya, pulsa «Actualizar» en la tienda. Tus ajustes y tus "
+                       "grabaciones se quedan como están.").pack(anchor="w", padx=20, pady=(0, 12))
+        bar = ttk.Frame(top)
+        bar.pack(fill="x", padx=20, pady=(0, 16))
+        ttk.Button(bar, text="Ahora no", command=top.destroy).pack(side="right")
+        ttk.Button(bar, text="Abrir la Microsoft Store", command=lambda: (top.destroy(), self._store_open())).pack(
+            side="right", padx=(0, 8))
+        top.bind("<Escape>", lambda e: top.destroy())
+        _center_over(top, self.root)
+        return top
+
+    def _store_open(self):
+        try:
+            store_open()
+        except Exception as e:
+            log.warning("no se abre la tienda: %r", e)
+            self._set_status("No se ha podido abrir la Microsoft Store: ábrela tú y busca cam-ui.")
 
     def _updates_ctl(self):
         ctl = getattr(self, "_upd_ctl", None)
@@ -15420,6 +15495,9 @@ class CamApp:
                           command=self.toggle_startup)
 
     def _menu_help(self, m):
+        if self._store_new:
+            m.add_command(label="Hay una versión nueva: abrir la Microsoft Store", command=self._store_open)
+            m.add_separator()
         m.add_command(label="Novedades…" if STORE else "Novedades y actualizaciones…", command=self.show_updates)
         m.add_command(label="Página de cam-ui", command=lambda: self._open_url(
             UPDATE_BASE.rsplit("/dl/", 1)[0] + "/"))
@@ -18251,6 +18329,8 @@ class CamApp:
         cfg["phonecam"] = {"port": self._phonecam_port(),   # siempre activa: no hace falta guardar "on"
                            "pass": self.v_phonecampass.get()}
         cfg["airplay"] = {"on": bool(self.airplay.on)}
+        if self._store_told:
+            cfg["store_told"] = self._store_told
         cfg["phones_align"] = {"on": bool(self.v_align.get()), "old": sorted(self._align_old)}
         # las cámaras de móvil se añaden solas cuando el móvil se conecta de verdad (su URL
         # depende de la sesión en marcha, no sobrevive a cerrar cam-ui) -- no se guardan, para
@@ -21234,6 +21314,8 @@ class CamApp:
             if time.time() - self._lan_t > 1.0:
                 self._lan_t = time.time()
                 self._lan_sync()
+                if self._store_new and not self._store_said and not self.recording and not self.busy:
+                    self._store_tell()
             if time.time() - getattr(self, "_xasum_t", 0.0) > 1.0 and hasattr(self, "v_xasum"):
                 self._xasum_t = time.time()
                 txt = self._xaudio_summary()

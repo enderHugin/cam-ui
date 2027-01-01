@@ -712,7 +712,30 @@ try:
     assert "REQUEST_INSTALL_PACKAGES" not in dump and "UPDATE_PACKAGES" not in dump, dump[:3000]
     jobs = [w for w in adb("shell", "dumpsys", "jobscheduler").splitlines() if w.strip().startswith("JOB #") and PKG in w]
     assert not jobs, ("ha dejado algo programado", jobs)
-    print("11) la de Google Play: comparte, y no lleva nada para actualizarse por su cuenta OK")
+    # y avisa: cuando la hay en Google Play (no cuando solo la hay en la web), con un botón que abre su ficha
+    banner = lambda: [w for w in texts() if w.startswith("Hay una versión nueva")]
+
+    def reopen():
+        adb(*HOMEKEY)
+        time.sleep(2)
+        adb(*start)
+        assert until(lambda: me in texts(), 30), texts()
+    publish(sys.argv[2])
+    WEB["/cam-ui-google-play.json"] = b'{"version": 0, "nombre": ""}'
+    camui.PHONE_APP_VERSION = 900
+    reopen()
+    time.sleep(8)
+    assert not banner(), texts()
+    WEB["/cam-ui-google-play.json"] = b'{"version": 901, "nombre": "9.9"}'
+    reopen()
+    assert until(banner, 30), texts()
+    shot("11_aviso")
+    assert banner() == ["Hay una versión nueva (9.9): abrir Google Play"], texts()
+    assert tap("Hay una versión nueva.*?")
+    time.sleep(4)
+    shot("11_ficha")
+    assert me not in texts(), "el botón no abre nada"
+    print("11) la de Google Play: comparte, no lleva nada para actualizarse por su cuenta, y avisa si allí hay otra OK")
     print("TODO OK prueba_emulador")
 finally:
     try:
