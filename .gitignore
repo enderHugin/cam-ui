@@ -6,6 +6,7 @@
 !py-installer.toml
 !LICENSE
 !LICENSE-jsQR
+!LICENCIAS.md
 !README.md
 !NOVEDADES.md
 !requirements.txt
@@ -34,6 +35,7 @@ tests/_*.mkv
 !windows/**
 !android/
 !android/**
+tools/store/__pycache__/
 android/__pycache__/
 android/*.apk
 *.p12

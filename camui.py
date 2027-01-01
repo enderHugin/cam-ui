@@ -13874,6 +13874,11 @@ class CamApp:
                 root.iconphoto(True, self._win_icon)
             except Exception as e:
                 log.info("icono de la ventana: %r", e)
+        else:
+            try:                                # (pack 85) en Windows salía la pluma de Tk
+                root.iconbitmap(default=os.path.join(HERE, "icon.ico"))
+            except Exception as e:
+                log.info("icono de la ventana: %r", e)
         root.configure(bg=BG)
         root.minsize(*MIN_FULL)
         self.eng = FFmpegEngine()
