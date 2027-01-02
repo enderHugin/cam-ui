@@ -67,7 +67,7 @@ try:
     camui.uxplay_download()
     raise SystemExit("ha descargado")
 except ValueError as e:
-    assert "dentro del programa" in str(e)
+    assert "va sin" in str(e) and not camui.airplay_possible()       # (sin «Duplicar pantalla»)
 class App:
     asked = []
     def _bg(self, *a): App.asked.append("actualizar")

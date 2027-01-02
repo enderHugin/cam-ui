@@ -16,7 +16,8 @@ usuario (`C:\Users\tu-nombre\cam-ui`); las grabaciones, en `Vídeos\cam-ui`, sal
 ## El paquete de la Microsoft Store
 Es el mismo `camui.py`. Lo que cambia lo decide un archivo `store.txt` a su lado, que solo lleva el paquete: no se
 actualiza solo ni descarga programas (Python y ffmpeg van dentro), y no tiene «Duplicar pantalla» del iPhone: ni la
-opción, ni UxPlay, ni menciones (el iPhone sí sirve de cámara). `tools/store/hacer_msix.py` lo hace y `.github/workflows/store.yml` lo instala en un Windows, lo usa y le pasa el examen de Microsoft; no publica nada.
+opción, ni UxPlay, ni menciones (el iPhone sí sirve de cámara). `tools/store/hacer_msix.py` lo hace y
+`.github/workflows/store.yml` lo instala en un Windows, lo usa y le pasa el examen de Microsoft; no publica nada.
 Ficha y notas para quien lo revisa: [`tools/store/FICHA.md`](tools/store/FICHA.md). Piezas ajenas y sus licencias:
 [`LICENCIAS.md`](LICENCIAS.md). El de Google Play (`.aab`) sale de `android/construir.sh`.
 
