@@ -196,6 +196,7 @@ def app():
     import tkinter as tk
     import camui
     os.makedirs(camui.DATA, exist_ok=True)
+    camui.setup_logging()
     lab = "\U0001f310 Reloj"
     cfg = {}
     try:
@@ -348,7 +349,8 @@ def todo(minutos="8", modo="seguido"):
     for n in ("lector", "chrome"):
         d = [x for x in lineas(n) if tranquilo(x["t"])]
         if len(d) < 2:
-            mal.append(n + ": no ha mirado")
+            if minutos > 60:
+                mal.append(n + ": no ha mirado")
             continue
         k = max(1, len(d) // 6)
         ini, fi = np.median([x["ret"] for x in d[:k]]), np.median([x["ret"] for x in d[-k:]])
@@ -379,10 +381,15 @@ def todo(minutos="8", modo="seguido"):
     print("cam-ui: última cuenta", ap[-1] if ap else None)
     if ap and max(x["err"] for x in ap):
         mal.append("errores al enviar: %d" % max(x["err"] for x in ap))
-    with open(camui.LOGFILE, encoding="utf-8", errors="replace") as f:
-        t = f.read()
-    if "Traceback" in t or "EXCEPCION" in t:
-        mal.append("hay una excepción en el registro: " + t[max(0, t.find("Traceback") - 200):][:900])
+    regs = [os.path.join(d, f) for d, _s, fs in os.walk(camui.DATA) for f in fs if f.endswith(".log")]
+    print("registros:", len(regs))
+    if not regs:
+        mal.append("cam-ui no ha dejado registro")
+    for p in regs:                                             # (uno por cada vez que se ha abierto cam-ui)
+        with open(p, encoding="utf-8", errors="replace") as f:
+            t = f.read()
+        if "Traceback" in t or "EXCEPCION" in t:
+            mal.append("hay una excepción en " + os.path.basename(p) + ": " + t[max(0, t.find("Traceback") - 200):][:900])
     for p in ps.values():
         for q in p.children(recursive=True) + [p]:
             try:

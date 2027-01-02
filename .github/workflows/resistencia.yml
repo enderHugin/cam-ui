@@ -54,4 +54,4 @@ jobs:
             resistencia/*.jsonl
             resistencia/*.txt
             resistencia/*.png
-            resistencia/datos/camui.log
+            resistencia/datos/**/*.log
