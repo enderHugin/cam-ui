@@ -24,4 +24,5 @@ except ImportError as e:
     print("OJO: falta una pieza para preguntar a la tienda:", e)
 except OSError as e:
     print("version nueva en la tienda: contesta", e)
+print("Duplicar pantalla del iPhone:", camui.airplay_possible(), camui.airplay_available(), b"uplicar" in camui.phonecam_page())
 print("FIN")

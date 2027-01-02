@@ -5364,7 +5364,7 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
     </div>
     <div id="mios" style="display:none">
       <b>La pantalla de este iPhone o iPad, en cam-ui</b>
-      <div id="mair" style="display:none">
+      <!--air--><div id="mair" style="display:none">
       <p>Sin instalar nada:</p>
       <p>1. Abre el <b>Centro de control</b>: desliza hacia abajo desde la esquina de arriba a la
       derecha (con bot&oacute;n de inicio, hacia arriba desde abajo).</p>
@@ -5372,7 +5372,7 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
       <p>3. Elige <b id="mairn"></b>. Aparece sola en el mosaico, con el sonido de lo que reproduzcas.</p>
       <p>Para terminar: el mismo sitio, <b>Dejar de duplicar</b>.</p>
       <button id="mlarix">No me sale: hacerlo con una app</button>
-      </div>
+      </div><!--/air-->
       <div id="mlar">
       <p>Safari no puede copiar la pantalla. Se hace con la app <b>Larix Screencaster</b> (gratis; en el
       plan gratuito corta a los 5 minutos).</p>
@@ -5382,9 +5382,9 @@ select{background:#2b2f36;color:#eee;border:1px solid #4a4f58;border-radius:7px;
       <button id="mcopy">Copiar</button>
       <p>3. En Larix: ajustes &rsaquo; Connections &rsaquo; + , pega la direcci&oacute;n en URL y guarda.
       Vuelve y toca el bot&oacute;n de emitir. (Solo hace falta la primera vez.)</p>
-      <p id="mcan" style="display:none">Sin app y sin l&iacute;mite de tiempo: en el PC, en cam-ui,
+      <!--air--><p id="mcan" style="display:none">Sin app y sin l&iacute;mite de tiempo: en el PC, en cam-ui,
       C&aacute;maras &rsaquo; A&ntilde;adir &rsaquo; <b>Pantalla de un iPhone/iPad (&laquo;Duplicar pantalla&raquo;)</b>.
-      Se prepara una vez.</p>
+      Se prepara una vez.</p><!--/air-->
       </div>
     </div>
     <p id="merr" style="color:#ffd9dc"></p>
@@ -5854,10 +5854,10 @@ function phoneScreen(larix) {
     .then(function (d) {
       if (!d.ok) { merr.textContent = d.error; return; }
       if (!isAndroid) {
-        document.getElementById("mair").style.display = d.air ? "block" : "none";
+        /*air*/document.getElementById("mair").style.display = d.air ? "block" : "none";
         document.getElementById("mlar").style.display = d.air ? "none" : "block";
         document.getElementById("mcan").style.display = d.can ? "block" : "none";
-        if (d.air) { document.getElementById("mairn").textContent = d.air; }
+        if (d.air) { document.getElementById("mairn").textContent = d.air; }/*/air*/
         document.getElementById("murl").value = d.url || "";
         return;
       }
@@ -5872,7 +5872,7 @@ function phoneScreen(larix) {
     .catch(function () { merr.textContent = "Sin conexión con cam-ui. Recarga la página y prueba otra vez."; });
 }
 Array.prototype.forEach.call(document.querySelectorAll("button.mscreen"), function (b) { b.onclick = phoneScreen; });
-document.getElementById("mlarix").onclick = function () { phoneScreen(true); };
+/*air*/document.getElementById("mlarix").onclick = function () { phoneScreen(true); };/*/air*/
 document.getElementById("mclose").onclick = function () { mpanel.style.display = "none"; };
 document.getElementById("mgo").onclick = function () { if (stream) { stopCapture(); } };
 document.getElementById("mcopy").onclick = function () {
@@ -5932,6 +5932,11 @@ _PHONECAM_HTML = _PHONECAM_HTML.replace("__PHONE_APP_URL__", PHONE_APP_URL).repl
 ).replace("__PHONECAM_JPEG_QUALITY__", str(PHONECAM_JPEG_QUALITY)
 ).replace("__PHONECAM_FPS__", str(PHONECAM_FPS)).replace(
     "__PHONECAM_ACHUNK__", str(PHONE_AUDIO_CHUNK_S)).encode("utf-8")
+
+
+def phonecam_page():
+    """La página de la cámara del móvil. La del cam-ui de la tienda, sin «Duplicar pantalla» (ver airplay_possible)."""
+    return re.sub(rb"(?s)<!--air-->.*?<!--/air-->|/\*air\*/.*?/\*/air\*/", b"", _PHONECAM_HTML) if STORE else _PHONECAM_HTML
 
 
 # ---- «/add»: la puerta de entrada fácil de escribir a mano (dirección fija, sin ningún código
@@ -7510,8 +7515,9 @@ UXPLAY_SIZE = 12333144
 
 
 def airplay_possible():
-    """¿Puede este sistema recibir «Duplicar pantalla» (aunque aún falte instalar UxPlay)?"""
-    return DEV_OS in ("linux", "windows")
+    """¿Puede este cam-ui recibir «Duplicar pantalla» (aunque aún falte instalar UxPlay)? El de la Microsoft Store va sin
+    ello (decidido por Jaime, 2/1/2027): ni UxPlay, ni la opción, ni lo que dice la página del móvil."""
+    return DEV_OS in ("linux", "windows") and not STORE
 
 
 def uxplay_dir():
@@ -7543,7 +7549,7 @@ def uxplay_download(say=lambda done, total: None):
     """Descarga el UxPlay de Windows y lo pone junto a camui.py. Lanza una excepción si algo no cuadra; el
     que hubiera antes no se toca hasta que el nuevo está entero y comprobado. UxPlay no puede estar en marcha."""
     if STORE:
-        raise ValueError("tenía que venir dentro del programa: prueba a repararlo en Ajustes > Aplicaciones")
+        raise ValueError("el de la tienda va sin «Duplicar pantalla»")
     import urllib.request
     import zipfile
     try:
@@ -8024,7 +8030,7 @@ class _PhoneCamHandler(http.server.BaseHTTPRequestHandler):
             hub.add_device(dev, hub.session_name(sid))
         else:
             hub.touch_device(dev)               # «última conexión» en la lista de Ajustes
-        body = (_PHONECAM_HTML.replace(b"__PHONECAM_SID__", sid.encode("ascii"))
+        body = (phonecam_page().replace(b"__PHONECAM_SID__", sid.encode("ascii"))
                               .replace(b"__PHONECAM_DEV_SECRET__", dev.encode("ascii"))
                               .replace(b"__PHONECAM_PCNAME__", _phonecam_pc_name().encode("utf-8"))
                               .replace(b"__PHONECAM_VIEWER_URL__", self._viewer_url().encode("utf-8")))
@@ -19732,8 +19738,8 @@ class CamApp:
                     "nada en él. Mientras esto esté encendido, cualquiera de tu wifi puede enviar su "
                     "pantalla; se queda encendido hasta que lo apagues aquí.").format(self.airplay.name) + (
                     "\n\nLa primera vez, Windows puede preguntar si «uxplay» puede usar la red: di que sí "
-                    "(«Permitir»)." if win and not STORE else ""))
-                if win and not STORE:            # (el paquete de la tienda ya trae el permiso del cortafuegos)
+                    "(«Permitir»)." if win else ""))
+                if win:
                     fw.config(command=firewall)
                     fw.pack(side="left", padx=(8, 0))
                 act.config(text="Apagar", style="TButton", command=turn_off)

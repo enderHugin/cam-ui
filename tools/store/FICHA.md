@@ -16,7 +16,7 @@ Todas tus cámaras en un solo vídeo, para grabar o para videollamadas.
 ### Descripción
 cam-ui junta varias cámaras USB, el móvil y la pantalla del PC en un mosaico, con su sonido, y lo graba en un solo vídeo. Coloca y recorta cada cámara arrastrando, y cada combinación recuerda cómo la dejaste.
 
-El móvil sirve de cámara por wifi, sin cables. También puedes enseñar la pantalla de un Android o de un iPhone dentro del vídeo.
+El móvil sirve de cámara por wifi, sin cables. También puedes enseñar la pantalla de un Android dentro del vídeo.
 
 Con «Sincronizar», un móvil hace de claqueta: cam-ui mide cuánto se retrasa cada cámara y las pone todas a la vez, también con el sonido.
 
@@ -28,8 +28,8 @@ La imagen y el sonido se quedan en tus equipos: no hay cuenta ni servidores.
 - Varias cámaras USB en un mosaico, con encuadre, zoom, giro y color para cada una
 - El mosaico como cámara en tus videollamadas
 - Graba en MP4 o MKV, con sonido izquierdo y derecho
-- El móvil como cámara por wifi
-- Pantalla del PC, de Android y de iPhone o iPad dentro del vídeo
+- El móvil como cámara por wifi, Android o iPhone
+- Pantalla del PC y de Android dentro del vídeo
 - Sincroniza cámaras y sonido con el móvil como claqueta
 - Varios ordenadores de la misma casa encadenados
 - Ver el mosaico en vivo desde otro equipo de tu red
@@ -45,9 +45,9 @@ How to test without a camera: open the app, tick "Pantalla de este PC" (this PC'
 - Virtual camera (Salida > Cámara virtual, off by default): the app includes its own DirectShow source filter, so video-call apps list a camera called "cam-ui". When the user turns it on, two small DLLs (64 and 32 bit, from the package) are copied to the cam-ui folder of the user's folder and registered for the current user only, without elevation. If the app is uninstalled, the camera removes itself from the list the next time a program tries to open it. No driver is installed.
 - runFullTrust: Win32 desktop app that reads DirectShow cameras and audio devices, captures the screen, writes videos to the user's Videos folder and uses a tray icon and global window handling.
 - webcam and microphone: the cameras and microphones the user ticks are shown and recorded. Nothing is sent to the Internet; there is no server.
-- privateNetworkClientServer and the inbound firewall rules: phones and other PCs on the same network connect to this PC (HTTPS pages served by the app on ports 443 and 8555, AirPlay receiver on 35000-35002, discovery on UDP 8557).
+- privateNetworkClientServer and the inbound firewall rules: phones and other PCs on the same network connect to this PC (HTTPS pages served by the app on ports 443 and 8555, discovery on UDP 8557).
 - No code is downloaded or updated outside the Store. The app only asks the Store (StoreContext) whether there is a new version and offers to open its Store page.
-- Bundled programs: FFmpeg (GPLv3) and UxPlay (GPLv3) run as separate processes. Their licences are in the package (app\licencias and app\uxplay\licencias, which also holds the UxPlay source code); the links to the FFmpeg source are in app\licencias\LICENCIAS.md.
+- Bundled program: FFmpeg (GPLv3) runs as a separate process. Its licence is in the package (app\licencias); the links to its source are in app\licencias\LICENCIAS.md.
 - Start with Windows is off by default (Herramientas > Arrancar con Windows).
 - Settings are kept in the cam-ui folder of the user's folder and recordings in Videos\cam-ui. They remain after uninstalling so the user does not lose recordings; the privacy page says how to delete them.
 

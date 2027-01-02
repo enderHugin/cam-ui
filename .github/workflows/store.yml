@@ -5,7 +5,7 @@ name: Paquete de la Microsoft Store
 on:
   workflow_dispatch:
   push:
-    paths: ["camui.py", "camara.zip", "LICENCIAS.md", "site/uxplay-windows.zip", "tools/store/**", ".github/workflows/store.yml"]
+    paths: ["camui.py", "camara.zip", "LICENCIAS.md", "NOVEDADES.md", "tools/store/**", ".github/workflows/store.yml"]
 permissions:
   contents: read
 jobs:

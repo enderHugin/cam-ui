@@ -1,5 +1,5 @@
 # hacer_msix.py
-"""Hace la carpeta del paquete de la Microsoft Store: Python, ffmpeg y «Duplicar pantalla» van dentro, no se baja
+"""Hace la carpeta del paquete de la Microsoft Store: Python y ffmpeg van dentro, no se baja
 nada al instalar ni después. En Windows, con Python 3.12.10 (de él salen las ventanas, Tk, que el Python «embed» no trae):
     python tools/store/hacer_msix.py carpeta cam-ui.exe
 Nombre, editor y autor salen de tools/store/identidad.json (los da Partner Center al reservar el nombre)."""
@@ -14,7 +14,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tarfile
 import urllib.request
 import zipfile
 
@@ -97,32 +96,74 @@ def python(dst, lic):
     print('sin texto de licencia dentro:', faltan or 'ninguna')
 
 
+# El paquete va sin «Duplicar pantalla» del iPhone (decidido por Jaime, 2/1/2027); la versión de la web lo tiene. Tampoco
+# se menciona: los textos que van dentro salen de los de siempre, sin lo que habla de ello.
+FUERA = re.compile(r'duplicar\s+pantalla|uxplay|gstreamer', re.I)
+
+
+def novedades(t):
+    """NOVEDADES.md sin los puntos que hablan de ello (con lo que cuelgue de ellos) ni las versiones que se queden vacías."""
+    partes = re.split(r'(?m)^(?=## )', t)
+    out = [partes[0]]
+    for p in partes[1:]:
+        cab, *pts = re.split(r'(?m)^(?=- )', p)
+        quedan = []
+        for x in pts:
+            uno, *sub = re.split(r'(?m)^(?=  - )', x)
+            if not FUERA.search(uno):
+                quedan.append(uno + ''.join(s for s in sub if not FUERA.search(s)))
+        if quedan or not pts:
+            fin = ''.join(quedan)
+            out.append(cab + fin.rstrip('\n') + '\n\n')
+    return ''.join(out).rstrip('\n') + '\n'
+
+
+def licencias(t):
+    """LICENCIAS.md sin el apartado de lo que solo lleva la versión de la web."""
+    n, t = len(re.findall(r'(?m)^## Solo en la versión de la web', t)), re.sub(r'(?ms)^## Solo en la versión de la web.*?(?=^## |\Z)', '', t)
+    assert n == 1, 'LICENCIAS.md: falta su apartado'
+    return t.rstrip('\n') + '\n'
+
+
+def texto(f, dst, cambia):
+    with open(os.path.join(RAIZ, f), encoding='utf-8') as g:
+        t = cambia(g.read())
+    with open(os.path.join(dst, f), 'w', encoding='utf-8', newline='\n') as g:
+        g.write(t)
+
+
+def repasa(out):
+    """Que no se haya colado nada: ni archivos ni textos. (camui.py es el mismo de la web: ahí está apagado.)"""
+    mal = []
+    for r, _d, fs in os.walk(out):
+        for f in fs:
+            p = os.path.join(r, f)
+            if re.search(r'uxplay|gstreamer|^(lib)?gst|airplay', f, re.I):
+                mal.append(p)
+            elif f.lower().endswith(('.md', '.txt', '.xml', '.html')) and not p.startswith(os.path.join(out, 'python')):
+                with open(p, encoding='utf-8', errors='replace') as g:
+                    if FUERA.search(g.read()):
+                        mal.append(p + ' (texto)')
+    if mal:
+        raise SystemExit('esto no va en el paquete: ' + ', '.join(mal))
+    print('sin «Duplicar pantalla»: ni archivos ni textos')
+
+
 def programa(app, lic):
-    for f in ('camui.py', 'NOVEDADES.md', 'LICENCIAS.md', 'LICENSE'):
+    for f in ('camui.py', 'LICENSE'):
         shutil.copy(os.path.join(RAIZ, f), app)
+    texto('NOVEDADES.md', app, novedades)
+    texto('LICENCIAS.md', app, licencias)
     shutil.copy(os.path.join(AQUI, 'arranca.py'), app)
     zipfile.ZipFile(os.path.join(RAIZ, 'camara.zip')).extractall(os.path.join(app, 'camara'))
     shutil.copy(os.path.join(RAIZ, 'assets', 'cam-ui.ico'), os.path.join(app, 'icon.ico'))
     with open(os.path.join(app, 'store.txt'), 'w') as f:
         f.write('Version de la Microsoft Store\n')
     shutil.copy(os.path.join(RAIZ, 'LICENSE'), os.path.join(lic, 'cam-ui.txt'))
-    shutil.copy(os.path.join(RAIZ, 'LICENCIAS.md'), lic)
+    texto('LICENCIAS.md', lic, licencias)
     shutil.copy(os.path.join(RAIZ, 'LICENSE-jsQR'), os.path.join(lic, 'jsQR.txt'))
-    # «Duplicar pantalla» del iPhone: UxPlay, con sus fuentes y licencias dentro
     with open(os.path.join(RAIZ, 'camui.py'), encoding='utf-8') as f:
         s = f.read()
-    sha = re.search(r'^UXPLAY_SHA = "(\w+)"', s, re.M).group(1)
-    z = os.path.join(RAIZ, 'site', 'uxplay-windows.zip')
-    with open(z, 'rb') as f:
-        assert hashlib.sha256(f.read()).hexdigest() == sha
-    zipfile.ZipFile(z).extractall(app)
-    # (su código, suelto: el examen de la tienda no quiere archivos comprimidos dentro)
-    src = os.path.join(app, 'uxplay', 'licencias', 'uxplay-fuente.tar.gz')
-    with tarfile.open(src) as t:
-        t.extractall(os.path.join(app, 'uxplay', 'licencias', 'fuente'), filter='data')
-    os.remove(src)
-    with open(os.path.join(app, 'uxplay', 'huella.txt'), 'w') as f:
-        f.write(sha)
     # ffmpeg
     os.makedirs(os.path.join(app, 'bin'))
     ff = baja(FF_URL, FF_SHA)
@@ -178,8 +219,9 @@ def main():
         m = m.replace('@%s@' % k, v)
     with open(os.path.join(out, 'AppxManifest.xml'), 'w', encoding='utf-8') as f:
         f.write(m)
+    repasa(out)
     print('paquete 1.%d.0.0: %.0f MB sin comprimir' % (pack, tam(out)))
-    for d in ('python', 'app/bin', 'app/uxplay'):
+    for d in ('python', 'app/bin'):
         print('  %s: %.0f MB' % (d, tam(os.path.join(out, d))))
 
 

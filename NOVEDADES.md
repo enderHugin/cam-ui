@@ -10,10 +10,11 @@
   - Vale para Windows antiguos y nuevos: usa el mismo sistema de cámaras que OBS. Los programas que solo miran el sistema
     nuevo de Windows, como la app Cámara, tampoco veían la de OBS.
 - Si OBS está instalado y Windows no deja poner la de cam-ui, se sigue usando la de OBS.
+- «Duplicar pantalla» del iPhone queda solo en esta versión, la de la web. El paquete de la Microsoft Store no lo lleva.
 
 ## pack 85 — 2027.01.01
 - **cam-ui, listo para la Microsoft Store.** El mismo programa sale de dos maneras: el instalador de siempre y un
-  paquete para la tienda, con todo dentro (Python, ffmpeg y «Duplicar pantalla»). El de la tienda no descarga
+  paquete para la tienda, con todo dentro (Python y ffmpeg). El de la tienda no descarga
   programas ni se actualiza por su cuenta: eso lo hace Windows. Si hay una versión nueva en la tienda, lo dice, con un
   botón que la abre.
 - **Tus cosas, en tu carpeta.** En Windows, los ajustes, los móviles permitidos y el registro pasan de la carpeta del

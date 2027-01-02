@@ -18,7 +18,7 @@ $d = Start-Process "$pwd\paquete\python\python.exe" -ArgumentList '-X', 'faultha
 $null = Espera 60 { (Test-Path datos\camui.log) -and ((Get-Content datos\camui.log -Raw -Encoding UTF8) -match 'dispositivos:') }; Start-Sleep 8; Foto 'suelto'
 Bien (-not $d.HasExited) "sigue abierto ($($d.ExitCode))"
 Get-Content suelto-out.txt, suelto-err.txt | Select-Object -Last 40
-if (-not $d.HasExited) { Stop-Process $d -Force }; Get-Process ffmpeg, uxplay -ErrorAction SilentlyContinue | Stop-Process -Force
+if (-not $d.HasExited) { Stop-Process $d -Force }; Get-Process ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force
 Remove-Item Env:CAMUI_DATA
 
 '== instalar'
@@ -41,7 +41,12 @@ $pr = Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$(
 $pr | ForEach-Object { '  {0,-12} {1}' -f $_.Name, ($_.CommandLine + '').Substring(0, [Math]::Min(150, ($_.CommandLine + '').Length)) }
 Bien ($pr | Where-Object Name -eq 'pythonw.exe') 'el programa sigue abierto'
 Bien ($pr | Where-Object Name -eq 'ffmpeg.exe') 'el ffmpeg de dentro esta en marcha (vista previa de la pantalla)'
-Bien ($pr | Where-Object Name -eq 'uxplay.exe') 'Duplicar pantalla esta en marcha'
+# el paquete va sin Duplicar pantalla del iPhone, aunque los ajustes de la web la trajeran encendida
+Bien (-not (Get-Process uxplay -ErrorAction SilentlyContinue)) 'sin Duplicar pantalla: no hay nada suyo en marcha'
+$todo = Get-ChildItem $p.InstallLocation -Recurse -File; $suyo = $todo | Where-Object Name -match 'uxplay|gstreamer|airplay|^(lib)?gst'
+Bien (($todo.Count -gt 1000) -and -not $suyo) "ni uno de sus archivos entre los $($todo.Count) del paquete $($suyo.Name)"
+$dice = $todo | Where-Object { $_.Extension -in '.md', '.txt', '.xml' -and $_.FullName -notlike '*\python\*' } | Where-Object { (Get-Content $_.FullName -Raw -Encoding UTF8) -match 'duplicar\s+pantalla|uxplay|gstreamer' }
+Bien (-not $dice) "ni lo mencionan sus textos $($dice.FullName)"
 $txt = Get-Content $log -Raw -Encoding UTF8
 Bien ($txt -match 'de la tienda') 'sabe que es el de la tienda'
 Bien ($txt -match 'ajustes tra') 'trajo los ajustes del instalado de la web'
@@ -61,12 +66,13 @@ if ($v) { $r = & "$pwd\paquete\app\bin\ffmpeg.exe" -hide_banner -i $v.FullName -
 Dentro "`"$pwd\tools\store\prueba_arranque.py`"" "$env:USERPROFILE\arranque.txt"; $null = Espera 40 { (Test-Path "$env:USERPROFILE\arranque.txt") -and ((Get-Content "$env:USERPROFILE\arranque.txt" -Raw) -match 'FIN') }
 Get-Content "$env:USERPROFILE\arranque.txt" -Encoding UTF8
 Bien ((Get-Content "$env:USERPROFILE\arranque.txt" -Raw) -match 'encender True') 'se puede encender y apagar'
+Bien ((Get-Content "$env:USERPROFILE\arranque.txt" -Raw) -match 'del iPhone: False False False') 'Duplicar pantalla: apagada, y la pagina del movil no la menciona'
 Bien ((Get-Content "$env:USERPROFILE\arranque.txt" -Raw) -match 'version nueva en la tienda:') 'puede preguntar a la tienda si hay version nueva'
 
 '== cortafuegos'
 $fw = Get-NetFirewallApplicationFilter -PolicyStore ActiveStore -ErrorAction SilentlyContinue | Where-Object { $_.Program -like '*cam-ui*' -or $_.Package -like '*cam-ui*' }
 $fw | ForEach-Object { $g = $_ | Get-NetFirewallRule; '  {0} {1} {2} {3}' -f $g.Direction, $g.Action, $g.Profile, $_.Program }
-Bien (@($fw).Count -ge 5) "reglas de entrada puestas por el paquete: $(@($fw).Count)"
+Bien ((@($fw).Count -ge 3) -and -not ($fw.Program -match 'uxplay')) "reglas de entrada puestas por el paquete: $(@($fw).Count)"
 
 '== camara virtual: la ha puesto y encendido cam-ui al abrirse'
 pip install -q opencv-python-headless pygrabber
@@ -90,10 +96,10 @@ Bien (-not ((Get-Content $log -Raw -Encoding UTF8) -match 'EXCEPCION|Traceback')
 Copy-Item $log "$pwd\camui-tienda.txt"
 
 '== cerrar y reabrir'
-Get-Process pythonw, ffmpeg, uxplay -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+Get-Process pythonw, ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
 Start-Process "shell:AppsFolder\$($p.PackageFamilyName)!App"; Start-Sleep 20; Foto 'store-3'
 Bien (Get-Process pythonw -ErrorAction SilentlyContinue) 'se vuelve a abrir'
-Get-Process pythonw, ffmpeg, uxplay -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
+Get-Process pythonw, ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 3
 
 '== fotos para la ficha'
 $e = Start-Process python -ArgumentList '-u', 'tools\store\escenas.py', "$casa\config.json", '300' -PassThru -WindowStyle Hidden -RedirectStandardOutput escenas.txt
@@ -104,10 +110,14 @@ function Ventana { [int](Get-Process pythonw | Where-Object MainWindowTitle | Se
 Add-Type -Namespace Raton -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, System.UIntPtr e);'
 $null = $w.AppActivate((Ventana)); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('% '); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('x'); Start-Sleep 8; Foto 'ficha-1'
 [System.Windows.Forms.SendKeys]::SendWait('{F9}'); Start-Sleep 12; Foto 'ficha-2'; [System.Windows.Forms.SendKeys]::SendWait('{F9}'); Start-Sleep 8
+# el menu Camaras > Anadir, desplegado (no es para la ficha: para ver que opciones hay)
+$null = [Raton.U]::SetCursorPos(126, 34); [Raton.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Raton.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 2
+[System.Windows.Forms.SendKeys]::SendWait('{DOWN}'); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{RIGHT}'); Start-Sleep 2; Foto 'menu'
+1..3 | ForEach-Object { [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep -Milliseconds 400 }
 # el boton Sincronizar, arriba a la derecha
 $null = [Raton.U]::SetCursorPos(1755, 78); [Raton.U]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); [Raton.U]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 5; Foto 'ficha-3'
 python -c "from PIL import Image; [Image.open(f).crop((0, 0, 1920, 1032)).save(f) for f in ('ficha-1.png', 'ficha-2.png', 'ficha-3.png')]"
-Get-Process pythonw, ffmpeg, uxplay -ErrorAction SilentlyContinue | Stop-Process -Force; Stop-Process $e -Force -ErrorAction SilentlyContinue; Start-Sleep 3
+Get-Process pythonw, ffmpeg -ErrorAction SilentlyContinue | Stop-Process -Force; Stop-Process $e -Force -ErrorAction SilentlyContinue; Start-Sleep 3
 Copy-Item $log "$pwd\camui-ficha.txt"
 
 '== desinstalar'
