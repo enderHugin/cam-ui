@@ -2456,7 +2456,11 @@ def vcam_size_value(label):
 
 
 # ---- (pack 85) La cámara virtual de OBS en Windows, directamente. (pack 86) Ya no hace falta OBS: cam-ui lleva la suya
-# (CamuiCam, más abajo). Esta queda de reserva, por si en algún PC no se pudiera poner y OBS estuviera instalado.
+# (CamuiCam, más abajo). Esta queda de reserva: para quien diga «no me va bien, pruebo con la de OBS» (CamApp._vcam_use),
+# y por si en algún PC no se pudiera poner la otra.
+OBS_URL = "https://obsproject.com/"
+# dónde guarda OBS su cámara virtual: (pack 83) desde OBS 33, en otra carpeta
+OBS_VCAM_DIRS = (("core", "win-dshow", "data"), ("data", "obs-plugins", "win-dshow"))
 OBS_VCAM_CLSID = "{A3FCE0F5-3493-419F-958A-ABA1250EC20B}"
 OBS_VCAM_MAP = "OBSVirtualCamVideo"
 
@@ -2476,6 +2480,49 @@ def obs_vcam_registered():
         except OSError:
             pass
     return False
+
+
+def obs_install_dir():
+    """La carpeta de OBS Studio en este PC (Windows), o None."""
+    if sys.platform != "win32":
+        return None
+    cands = []
+    try:
+        import winreg
+        for root in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
+            for view in (getattr(winreg, "KEY_WOW64_64KEY", 0), getattr(winreg, "KEY_WOW64_32KEY", 0)):
+                try:
+                    with winreg.OpenKey(root, r"SOFTWARE\OBS Studio", 0, winreg.KEY_READ | view) as k:
+                        v, _t = winreg.QueryValueEx(k, "")
+                        if v:
+                            cands.append(v)
+                except OSError:
+                    pass
+    except ImportError:
+        pass
+    for env in ("ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"):
+        if os.environ.get(env):
+            cands.append(os.path.join(os.environ[env], "obs-studio"))
+    for c in cands:
+        if os.path.isfile(os.path.join(c, "bin", "64bit", "obs64.exe")):
+            return c
+    return None
+
+
+def obs_vcam_register_cmd(obs_dir):
+    """(programa, parámetros, carpeta) para registrar la cámara virtual de OBS (como
+    administrador): su «virtualcam-install.bat» o, si no está, regsvr32 de sus DLL. None si no
+    hay nada que ejecutar."""
+    for sub in OBS_VCAM_DIRS:
+        d = os.path.join(obs_dir, *sub)
+        bat = os.path.join(d, "virtualcam-install.bat")
+        if os.path.isfile(bat):
+            return bat, "", d
+        dlls = [os.path.join(d, n) for n in ("obs-virtualcam-module64.dll", "obs-virtualcam-module32.dll")
+                if os.path.isfile(os.path.join(d, n))]
+        if dlls:
+            return "cmd.exe", "/c " + " & ".join('regsvr32 /s "{0}"'.format(x) for x in dlls), d
+    return None
 
 
 class ObsCam:
@@ -2598,7 +2645,8 @@ class CamuiCam:
 
 
 class _CamModule:
-    """CamuiCam (o, de reserva, ObsCam) con la forma del módulo pyvirtualcam."""
+    """CamuiCam (o, de reserva, ObsCam) con la forma del módulo pyvirtualcam. reserve: la ha elegido la persona, o la otra
+    no se ha podido poner."""
     PixelFormat, FORMATS = ObsCam.PixelFormat, ObsCam.FORMATS
     reserve = False
 
@@ -2633,10 +2681,12 @@ def _camara_keys():
 
 
 def _camara_owner():
-    """Lo que dice si este cam-ui sigue instalado: camui.py o, en la tienda, la carpeta del paquete."""
+    """Lo que dice si este cam-ui sigue instalado: en la tienda, la carpeta del paquete; en la web, camara.zip (al volver a
+    una versión anterior a la 86 también se va, y la cámara con él) o, si no ha llegado con la actualización, camui.py."""
     if STORE:
         return os.path.join(os.environ.get("LOCALAPPDATA", ""), "Packages", store_family() or "?")
-    return os.path.abspath(__file__)
+    z = os.path.join(HERE, "camara.zip")
+    return z if os.path.isfile(z) else os.path.abspath(__file__)
 
 
 def camara_ready():
@@ -13810,6 +13860,8 @@ class CamApp:
         self._store_told = self._cfg.get("store_told")    # el pack que había cuando salió la ventana
         self._camara_busy, self._cam_dlg = False, None    # (pack 86) poniendo la cámara «cam-ui» en Windows
         vc = self._cfg.get("vcam")
+        # con cuál se envía: la de cam-ui o, si la persona lo ha elegido así, la de OBS (ver _vcam_use)
+        self._vcam_obs = _CamModule.reserve = bool(isinstance(vc, dict) and vc.get("obs"))
         # si no usaba la cámara virtual, no hay nada que avisar: no echará de menos la de OBS
         self._cam_told = bool(self._cfg.get("cam_told")) or not (isinstance(vc, dict) and vc.get("on"))
         nc = self._cfg.get("net_cams")
@@ -15307,6 +15359,9 @@ class CamApp:
         self._ip_var.set(bool(self.ipout_on))
         m.add_checkbutton(label="Cámara virtual (videollamadas)", variable=self._vcam_var,
                           command=self.toggle_vcam)
+        if DEV_OS == "windows":
+            m.add_command(label="    " + self._vcam_other(), command=self._vcam_use,
+                          state="disabled" if self.recording or self.busy else "normal")
         m.add_checkbutton(label="En la red (verlo desde otro equipo o móvil)", variable=self._ip_var,
                           command=self.toggle_ipout)
         m.add_command(label="Abrir en VLC (para enviar a Chromecast)…", command=self._open_in_vlc)
@@ -15765,17 +15820,20 @@ class CamApp:
         ttk.Label(vf, text="Tamaño").grid(row=0, column=0, sticky="w", padx=6, pady=4)
         ttk.Combobox(vf, textvariable=self.v_vsize, values=[z[0] for z in VCAM_SIZES], width=24,
                      state="readonly").grid(row=0, column=1, sticky="w")
-        ttk.Label(vf, style="Muted.TLabel", wraplength=380, justify="left",
-                  text="Ofrece el mosaico como una cámara más: en Teams, Zoom, Meet… se elige «cam-ui». También "
-                       "en la bandeja, el menú «Modo» y, en compacto y mini, el botón 📹. No hace falta instalar "
-                       "nada más. Solo vídeo, sin audio; el mosaico se centra con barras negras en 16:9. La pueden "
-                       "usar varios programas a la vez."
-                  if os.name == "nt" else
-                  "Ofrece el mosaico como una cámara más: en Zoom, Meet, Firefox… se elige «cam-ui». "
-                  "También en la bandeja y, en compacto y mini, el botón 📹. La primera vez pone el "
-                  "módulo de cámara virtual de Linux (v4l2loopback; pide tu contraseña). Solo vídeo, "
-                  "sin audio; el mosaico se centra con barras negras en 16:9."
-                  ).grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=(0, 4))
+        self.lbl_vcam = self.btn_vcam_obs = None
+        if DEV_OS == "windows":
+            self.lbl_vcam = ttk.Label(vf, style="Muted.TLabel", wraplength=380, justify="left")
+            self.lbl_vcam.grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=(0, 4))
+            self.btn_vcam_obs = ttk.Button(vf, command=self._vcam_use)
+            self.btn_vcam_obs.grid(row=3, column=0, columnspan=2, sticky="w", padx=6, pady=(0, 8))
+            self._vcam_texts()
+        else:
+            ttk.Label(vf, style="Muted.TLabel", wraplength=380, justify="left",
+                      text="Ofrece el mosaico como una cámara más: en Zoom, Meet, Firefox… se elige «cam-ui». "
+                           "También en la bandeja y, en compacto y mini, el botón 📹. La primera vez pone el "
+                           "módulo de cámara virtual de Linux (v4l2loopback; pide tu contraseña). Solo vídeo, "
+                           "sin audio; el mosaico se centra con barras negras en 16:9."
+                      ).grid(row=1, column=0, columnspan=2, sticky="w", padx=6, pady=(0, 4))
         nf = ttk.Labelframe(tab, text="En la red (verlo desde otro equipo o móvil)")
         nf.pack(fill="x", **pad)
         self.btn_ip2 = ttk.Button(nf, text="🌐  Activar en la red", command=self.toggle_ipout)
@@ -18154,6 +18212,8 @@ class CamApp:
                      "geo": dict(self._geo), "tray_asked": bool(self._tray_asked)}
         cfg["startup"] = round(float(self.eng.startup_time), 2)     # para grabar sin vista previa
         cfg["vcam"] = {"on": bool(self.vcam_on or self._camara_busy), "size": list(vcam_size_value(self.v_vsize.get()))}
+        if self._vcam_obs:
+            cfg["vcam"]["obs"] = True
         cfg["ipout"] = {"on": bool(self.ipout_on), "size": list(ip_size_value(self.v_ipsize.get())),
                         "port": self._ip_port()}
         cfg["phonecam"] = {"port": self._phonecam_port(),   # siempre activa: no hace falta guardar "on"
@@ -18881,6 +18941,10 @@ class CamApp:
                 else:
                     self._vcam_linux_problem(None)
                 return False
+        if DEV_OS == "windows" and self._vcam_obs and not obs_vcam_registered():
+            log.info("cámara virtual: la de OBS ya no está en este PC; vuelve la de cam-ui")
+            self._vcam_obs = _CamModule.reserve = self._cam_told = False      # (y se vuelve a decir cuál elegir)
+            self._vcam_texts()
         if DEV_OS == "windows" and self.vcam._module is None and not _CamModule.reserve and not camara_ready():
             self._camara_prepare(quiet)         # (la primera vez, o con una versión nueva: un segundo, y sigue sola)
             return False
@@ -18943,6 +19007,7 @@ class CamApp:
                     self._vcam_problem(res[0])
                 return
             _CamModule.reserve = res[0] is not None         # (no se deja poner, pero está la de OBS: con esa)
+            self._vcam_texts()
             if self.recording or self.vcam_on:
                 return
             if self._vcam_enable(quiet) and quiet and self.order:
@@ -18966,11 +19031,117 @@ class CamApp:
             anchor="w", padx=20, pady=(18, 6))
         ttk.Label(top, style="Muted.TLabel", justify="left", wraplength=420,
                   text="En Zoom, Teams, Meet y los demás, elige ahora la cámara «cam-ui» en lugar de «OBS Virtual Camera». "
-                       "Si un programa ya estaba abierto, ciérralo y vuelve a abrirlo para que la vea.").pack(
+                       "Si un programa ya estaba abierto, ciérralo y vuelve a abrirlo para que la vea.\n\n"
+                       "¿No te va bien? La de OBS sigue de reserva: pestaña «Salida», «{0}».".format(self._vcam_other())).pack(
             anchor="w", padx=20, pady=(0, 12))
         ttk.Button(top, text="Entendido", command=top.destroy).pack(anchor="e", padx=20, pady=(0, 16))
         top.bind("<Escape>", lambda e: top.destroy())
         _center_over(top, self.root)
+
+    # (pack 86) Con qué cámara se envía lo decide la persona: la de cam-ui o, si esa no le va bien, la de OBS Studio
+    def _vcam_other(self):
+        """Lo que dice el botón que cambia a la otra."""
+        return "Volver a la cámara de cam-ui" if _CamModule.reserve else "No me va bien: probar con la cámara de OBS"
+
+    def _vcam_texts(self):
+        if self.lbl_vcam is None:
+            return
+        self.btn_vcam_obs.config(text=self._vcam_other())
+        self.lbl_vcam.config(text=(
+            "Ahora envía a la cámara de OBS Studio: en Teams, Zoom, Meet… se elige «OBS Virtual Camera». No hace falta "
+            "abrir OBS, y mientras tanto OBS no puede usar su cámara virtual. Solo vídeo, sin audio."
+            if _CamModule.reserve else
+            "Ofrece el mosaico como una cámara más: en Teams, Zoom, Meet… se elige «cam-ui». También en la bandeja, el "
+            "menú «Modo» y, en compacto y mini, el botón 📹. No hace falta instalar nada más. Solo vídeo, sin audio; el "
+            "mosaico se centra con barras negras en 16:9. La pueden usar varios programas a la vez."))
+
+    def _vcam_use(self, obs=None, on=False):
+        """Cambia a la otra cámara (o a la que se diga) y se acuerda. Si estaba encendida, sigue encendida; probar con la de
+        OBS la enciende siempre, y on, también."""
+        obs = not _CamModule.reserve if obs is None else bool(obs)
+        if self.recording:
+            self._set_status("Para cambiar de cámara virtual termina antes la grabación.")
+            return
+        if self.busy or self._camara_busy:          # (arrancando la vista previa, o poniendo la cámara: en cuanto acabe)
+            self._set_status("Un momento…")
+            self.root.after(200, lambda: self._vcam_use(obs, on))
+            return
+        if obs and not obs_vcam_registered():
+            self._vcam_obs_missing()
+            return
+        on = on or self.vcam_on or obs
+        self.vcam_on = False
+        self.vcam.release()
+        self._vcam_obs = _CamModule.reserve = obs
+        log.info("cámara virtual: a partir de ahora, la de %s", "OBS" if obs else "cam-ui")
+        self._vcam_texts()
+        self.save_config()
+        if on:
+            self._vcam_enable()
+        else:
+            self._set_status("Cámara virtual: la de cam-ui. Está apagada.")
+
+    def _vcam_dialog(self, txt, main=None):
+        """Una ventana de la cámara virtual, con su texto y sus botones: main (texto, qué hace) y «Cerrar»."""
+        old = getattr(self, "_vcam_dlg", None)
+        if old is not None:
+            try:
+                old.destroy()
+            except Exception:
+                pass
+        top = self._vcam_dlg = tk.Toplevel(self.root)
+        top.title("Cámara virtual")
+        top.configure(bg=BG)
+        top.transient(self.root)
+        top.resizable(False, False)
+        frm = ttk.Frame(top)
+        frm.pack(fill="both", expand=True, padx=16, pady=14)
+        ttk.Label(frm, text=txt, wraplength=470, justify="left").pack(anchor="w")
+        btns = ttk.Frame(frm)
+        btns.pack(fill="x", pady=(12, 0))
+        acts = []
+        for k, (label, do) in enumerate(main or ()):
+            acts.append(ttk.Button(btns, text=label, style="TButton" if k else "Accent.TButton",
+                                   command=lambda do=do: (top.destroy(), do())))
+            acts[-1].pack(side="left", padx=(0, 8))
+        ttk.Button(btns, text="Cerrar", command=top.destroy).pack(side="right")
+        top.bind("<Escape>", lambda e: top.destroy())
+        _center_over(top, self.root)
+        self._vcam_dlg_info = dict(top=top, text=txt, acts=acts)
+
+    def _vcam_obs_missing(self):
+        """Quiere probar con la de OBS, y en este PC no está."""
+        d = obs_install_dir()
+        reg = obs_vcam_register_cmd(d) if d else None
+        if reg:
+            self._vcam_dialog("OBS Studio está instalado, pero su cámara virtual no está registrada en Windows (pasa a veces "
+                              "tras actualizar OBS).\n\ncam-ui puede registrarla ahora: Windows te pedirá permiso.",
+                              [("Registrarla y probar", lambda: self._vcam_obs_register(reg))])
+        else:
+            self._vcam_dialog("Para usar la cámara de OBS hace falta OBS Studio, y no está instalado en este PC. Es gratis. Se "
+                              "instala una vez y no hace falta abrirlo.\n\nCuando lo tengas, pulsa otra vez «{0}».\n\nMientras "
+                              "tanto, cam-ui sigue con su propia cámara.".format(self._vcam_other()),
+                              [("Abrir la página de OBS Studio", lambda: self._open_url(OBS_URL)),
+                               ("Ya lo tengo", lambda: self._vcam_use(True))])
+
+    def _vcam_obs_register(self, reg):
+        res = []
+        self._set_status("Registrando la cámara virtual de OBS… (acepta el permiso de Windows)")
+
+        def work():
+            res.append(run_elevated_wait(reg[0], reg[1], reg[2], timeout=180))
+
+        def wait():
+            if not res:
+                self.root.after(150, wait)
+                return
+            log.info("cámara virtual: registrar la de OBS: %s", res[0])
+            if obs_vcam_registered():
+                self._vcam_use(True)
+            else:
+                self._set_status("La cámara de OBS no se ha registrado. cam-ui sigue con la suya.")
+        threading.Thread(target=work, daemon=True).start()
+        self.root.after(150, wait)
 
     def _vcam_disable(self, why=None):
         if not self.vcam_on and not self.vcam.active:
@@ -19117,34 +19288,18 @@ class CamApp:
 
     def _vcam_problem(self, err):
         """No se pudo poner o abrir la cámara virtual: qué ha pasado y qué se puede hacer."""
-        old = getattr(self, "_vcam_dlg", None)
-        if old is not None:
-            try:
-                old.destroy()
-            except Exception:
-                pass
-        busy = "in use" in str(err).lower() and not _CamModule.reserve
-        top = self._vcam_dlg = tk.Toplevel(self.root)
-        top.title("Cámara virtual")
-        top.configure(bg=BG)
-        top.transient(self.root)
-        top.resizable(False, False)
-        frm = ttk.Frame(top)
-        frm.pack(fill="both", expand=True, padx=16, pady=14)
-        txt = ("Otro cam-ui de este PC ya está enviando a la cámara virtual. Apágala allí, o cierra ese cam-ui, y vuelve a "
-               "intentarlo." if busy else
-               "No se pudo encender la cámara virtual.\n\n" + str(err).strip()[-400:] + "\n\nSi tienes un antivirus que no "
-               "sea el de Windows, mira si ha bloqueado «cam-ui-camara64.dll».")
-        ttk.Label(frm, text=txt, wraplength=430, justify="left").pack(anchor="w")
-        btns = ttk.Frame(frm)
-        btns.pack(fill="x", pady=(12, 0))
-        again = ttk.Button(btns, text="Volver a intentarlo", style="Accent.TButton",
-                           command=lambda: (top.destroy(), self._vcam_enable()))
-        again.pack(side="left")
-        ttk.Button(btns, text="Cerrar", command=top.destroy).pack(side="right")
-        top.bind("<Escape>", lambda e: top.destroy())
-        _center_over(top, self.root)
-        self._vcam_dlg_info = dict(top=top, text=txt, again=again)
+        busy, obs = "in use" in str(err).lower(), _CamModule.reserve
+        if obs:
+            txt = ("La cámara virtual de OBS está ocupada. Si la tienes encendida en OBS, párala allí («Detener cámara virtual») "
+                   "y vuelve a intentarlo." if busy else
+                   "No se pudo encender la cámara virtual de OBS.\n\n" + str(err).strip()[-400:])
+        else:
+            txt = ("Otro cam-ui de este PC ya está enviando a la cámara virtual. Apágala allí, o cierra ese cam-ui, y vuelve a "
+                   "intentarlo." if busy else
+                   "No se pudo encender la cámara virtual.\n\n" + str(err).strip()[-400:] + "\n\nSi tienes un antivirus que no "
+                   "sea el de Windows, mira si ha bloqueado «cam-ui-camara64.dll».")
+        self._vcam_dialog(txt, [("Volver a intentarlo", self._vcam_enable),
+                                (self._vcam_other() if obs else "Probar con la cámara de OBS", lambda: self._vcam_use(not obs, True))])
 
     def _vcam_offer_install(self):
         if self._vcam_asked and not messagebox.askyesno(

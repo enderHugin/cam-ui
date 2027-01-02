@@ -9,7 +9,9 @@
   - Si cam-ui no está enviando, en la videollamada sale un cartel que lo dice, en lugar de una imagen negra o congelada.
   - Vale para Windows antiguos y nuevos: usa el mismo sistema de cámaras que OBS. Los programas que solo miran el sistema
     nuevo de Windows, como la app Cámara, tampoco veían la de OBS.
-- Si OBS está instalado y Windows no deja poner la de cam-ui, se sigue usando la de OBS.
+- **¿No te va bien? La de OBS sigue de reserva.** En la pestaña «Salida», «No me va bien: probar con la cámara de OBS»
+  cambia a ella, y otro toque vuelve a la de cam-ui. cam-ui se acuerda de la que elijas. Hace falta tener OBS Studio
+  instalado; si falta, lo dice.
 - «Duplicar pantalla» del iPhone queda solo en esta versión, la de la web. El paquete de la Microsoft Store no lo lleva.
 
 ## pack 85 — 2027.01.01

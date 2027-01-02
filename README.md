@@ -123,7 +123,9 @@ cam-ui, UDP), 1935 (RTMP); si tienes un cortafuegos activo (ufw), ábrelos para 
 - Cámara virtual para usar el mosaico en videollamadas; solo vídeo. Sale como «cam-ui». En Windows es
   propia (pack 86), sin OBS: un filtro de DirectShow en 64 y 32 bits, en [`windows/camara/`](windows/camara), que va en
   `camara.zip` y se registra solo para el usuario, sin ser administrador. Si se cambia su código,
-  `python3 windows/camara/empaquetar.py` lo vuelve a montar. En Linux, v4l2loopback con `pyvirtualcam`.
+  `python3 windows/camara/empaquetar.py` lo vuelve a montar. Si a alguien no le va bien, un botón en «Salida» pasa a la de
+  OBS Studio (si lo tiene) y otro toque vuelve. En Linux, v4l2loopback con `pyvirtualcam`. Las horas seguidas las prueba
+  `tests/win_resistencia.py` (`.github/workflows/resistencia.yml`).
 - Cámara de red: un móvil por wifi (http/rtsp, p. ej. «IP Webcam» en Android) como una cámara más;
   también vale la «salida en red» de otro PC con cam-ui, para encadenar varios equipos. Los otros
   cam-ui de la misma red con «En la red» encendida aparecen solos en la lista («🖥 nombre del

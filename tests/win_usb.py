@@ -4,7 +4,9 @@
 1) la lista de conexiones de Windows (win_interfaces): se lee, y en menos de unos milisegundos;
 2) algo que se enchufa de verdad: un disco virtual que se conecta y se desconecta. UsbWatch lo ve, y cuándo;
 3) con la cámara virtual de cam-ui puesta, ffmpeg la encuentra por su nombre alternativo, que
-   es como abre cam-ui ahora todas (antes, solo las repetidas)."""
+   es como abre cam-ui ahora todas (antes, solo las repetidas);
+4) al volver a una versión de antes de la 86 (se va camara.zip), la cámara «cam-ui» se quita sola de la lista; con la 86
+   otra vez, vuelve."""
 import os
 import re
 import subprocess
@@ -99,4 +101,21 @@ if obs:
     assert by_alt[0] == by_name[0] == 0 and "Could not find video device" not in by_alt[1], (by_alt, by_name)
     assert "Could not find video device" in wrong[1], wrong
     print("3) por el nombre alternativo de una cámara, ffmpeg encuentra la misma que por su nombre OK")
+from pygrabber.dshow_graph import FilterGraph  # noqa: E402
+
+z = os.path.join(camui.HERE, "camara.zip")
+assert camui._camara_owner() == z and camui.camara_ready()
+os.replace(z, z + ".fuera")
+names = FilterGraph().get_input_devices()
+try:
+    FilterGraph().add_video_input_device(names.index("cam-ui"))
+    raise SystemExit("se sigue abriendo")
+except Exception as e:
+    print("sin camara.zip:", type(e).__name__, FilterGraph().get_input_devices())
+assert "cam-ui" not in FilterGraph().get_input_devices()
+os.replace(z + ".fuera", z)
+assert not camui.camara_ready()
+camui.camara_put()
+assert camui.camara_ready() and "cam-ui" in FilterGraph().get_input_devices()
+print("4) al volver a una versión anterior, la cámara se quita sola; con esta otra vez, vuelve OK")
 print("TODO OK win_usb")

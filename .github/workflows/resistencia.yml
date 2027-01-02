@@ -1,0 +1,57 @@
+# resistencia.yml
+# La cámara virtual de cam-ui, horas seguidas (tests/win_resistencia.py), en varios Windows. Ocho minutos cada vez que cambia la
+# prueba; cinco horas si el mensaje del cambio lleva [horas]. OBS Studio se instala para probar también la cámara de reserva.
+name: Cámara virtual, horas seguidas
+on:
+  push:
+    paths: ["tests/win_resistencia.py", ".github/workflows/resistencia.yml"]
+permissions:
+  contents: read
+jobs:
+  compilar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq g++-mingw-w64-x86-64 g++-mingw-w64-i686 > /dev/null
+          PRUEBA=1 bash windows/camara/construir.sh camara
+      - uses: actions/upload-artifact@v4
+        with: { name: programas, path: camara/prueba*.exe }
+  horas:
+    needs: compilar
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+        modo: [seguido, ajetreo]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 350
+    env: { PYTHONUTF8: '1' }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/download-artifact@v4
+        with: { name: programas, path: camara }
+      - name: Preparar
+        shell: pwsh
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          pip install -q -r requirements.txt cryptography opencv-python-headless pygrabber playwright imageio-ffmpeg psutil
+          "CAMWIN32_FFMPEG=$(python -c 'import imageio_ffmpeg as i; print(i.get_ffmpeg_exe())')" >> $env:GITHUB_ENV
+          gh release download -R obsproject/obs-studio -p '*Windows-x64-Installer.exe' -D obs; $x = Get-ChildItem obs\*.exe | Select-Object -First 1; $x.Name
+          Start-Process $x.FullName '/S' -Wait; Test-Path 'C:\Program Files\obs-studio\bin\64bit\obs64.exe'
+          python tools\store\pantalla_grande.py
+      - name: Horas
+        shell: pwsh
+        env: { MENSAJE: '${{ github.event.head_commit.message }}' }
+        run: python -u tests\win_resistencia.py todo $(if ($env:MENSAJE -match '\[horas\]') { 300 } else { 8 }) ${{ matrix.modo }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: horas-${{ matrix.os }}-${{ matrix.modo }}
+          path: |
+            resistencia/*.jsonl
+            resistencia/*.txt
+            resistencia/*.png
+            resistencia/datos/camui.log
